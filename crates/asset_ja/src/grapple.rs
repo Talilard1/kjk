@@ -303,12 +303,7 @@ impl<'a> Pair<'a> {
                     .filter_map(|(key, time)| {
                         let target = self.target(contact, time, gap)?;
                         let at = if touched {
-                            let touch = Touch {
-                                side: contact.side,
-                                target,
-                                weight: 1.0,
-                                window: None,
-                            };
+                            let touch = Touch::at(contact.side, target, 1.0);
                             *self
                                 .grabber
                                 .touched(self.grabber_clip, key, &[touch], &[hand])

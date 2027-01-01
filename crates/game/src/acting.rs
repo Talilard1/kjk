@@ -2041,6 +2041,32 @@ impl Throw {
         }
     }
 
+    /// What its hand does with a grenade at `ms` (sim ms), for a body that
+    /// acts the throw itself (`asset_ja::act::throw`). None for one that
+    /// fires a wrist launcher with KOTOR's own clip (`LAUNCH`).
+    pub(crate) fn acted(&self, bound: &Bound, ms: f64) -> Option<asset_ja::act::Throwing> {
+        use sim::combat::grenades::strength;
+        if self.launcher && clip_of(bound, LAUNCH).is_some() {
+            return None;
+        }
+        let since = |at: u64| ((ms - at as f64) / 1000.0) as f32;
+        let charge = self.from.filter(|_| self.charging).map(|from| {
+            let held = since(from).max(0.0);
+            let least = strength(0);
+            let hard = strength((held * 1000.0) as u64) - least;
+            (held, hard / (1.0 - least).max(f32::EPSILON))
+        });
+        let thrown = (self.thrown)
+            .filter(|&at| self.from.is_none_or(|from| at >= from))
+            .map(since)
+            .filter(|&since| since >= 0.0);
+        Some(asset_ja::act::Throwing {
+            readied: self.readied,
+            charge,
+            thrown,
+        })
+    }
+
     /// The throw's clip (`bound`'s `THROW`, or its `LAUNCH` with a launcher)
     /// at `ms` (sim ms): how far in and how much over the pose. A launch's
     /// charge raises the arm to its shot, and the shot plays out from there.

@@ -279,6 +279,54 @@ serve idles, dialogue and cutscenes; the weapon is hidden out of combat.
 - The view only: the sim's skeleton (JA's) still decides what a blade
   cuts. `dump`'s `characters.roster[].clip.gait` gives each clip's weight.
 
+## The body's own acting (`asset_ja::act`)
+Seen from outside, a body with a gun or a grenade moves some of its joints
+itself, on top of what JA's animations do with it. The view only: no hitbox
+moves.
+- **Feet** (`act::feet`). Each foot stays on its spot of the floor while the
+  character stands. It takes a small step when the body turns or its stance
+  changes. A body that walks, runs or rolls has JA's own legs.
+- **The stance behind a gun** (`act::gunner`). The legs and the trunk stand as
+  the hold of the gun says (`game::fp_hands::stands`). JA's own shot turns the
+  chest, and a body that aims has that turn already, so a shot moves the arms
+  by its recoil alone.
+- **Throws** (`act::throw`) are in `COMBAT.md`, "How `kjk play` shows a throw".
+- **Lean** (`act::lean`). The trunk leans a little into a start, a stop and a
+  turn.
+
+## Droids built like a man (`asset_ja::droid`, `game::cast::droid`)
+HK-47 moves with KOTOR's own animations for him, read from the player's game.
+KOTOR's characters always walk the way they face, stop to shoot, and shoot
+straight ahead. In the action modes his moves (`droid::Moves`) fit these
+animations to a body that does all of it at once.
+- **Legs.** He walks and runs with `walk` and `run`, and with `walkrf` and
+  `runrf` when he holds a rifle up. One cycle goes as far as `appearance.2da`
+  says (`walkdist`, `rundist`), and a footstep is heard whenever the clip has
+  one. His legs face the way he goes, and his waist turns him to where he
+  looks. If he goes back, he plays the same clips backward.
+- **Guns.** He holds his gun up at ease, as in his ready stance. Ready and
+  aimed, he holds it as the clip of his shot does, and the waist, the chest
+  and the arms turn until the barrel points at the target
+  (`droid::toward`). With two pistols up his trunk keeps only a part of the
+  swing that KOTOR's walk has (`droid::moves::STEADY`).
+- **A single pistol** of the player's own HK-47 is held as the option "Pistol
+  grip" says. One that no player moves holds it in one hand, as KOTOR has it.
+- **Rolling and sneaking.** He rolls and sneaks as everybody else does
+  (`cast::droid::AsAll`), because KOTOR has no clip of a roll for him. His trunk
+  and his arms hold his gun his own way.
+- **Jumping.** He has a jump of his own (`droid::leap`), because KOTOR has no
+  clip of one. How high, how far and how long he jumps are the sim's, as
+  before.
+- **Before his own eyes** his trunk and his arms are JA's and hold the gun as
+  a person's do, with a rifle or one pistol held up at ease
+  (`fp_hands::Hold::held_high`). While he aims, his chest, neck and upper arms
+  are not drawn for his own eyes (`first_person::ROUND_THE_EYE`).
+- In the classic mode, while a conversation holds the world, and while he is
+  dead or gets up from his death, KOTOR's clips play alone.
+- The drawn body has a man's names for its joints (`droid::name_joints`), so
+  that the code for guns, holsters and views finds them. The sim keeps his own
+  names, so what hits him does not change.
+
 ## Feet on the floor (`game::foot_plant`)
 - A humanoid's feet (a retargeted body's, and a biped creature's that
   does not lean with the floor) stand on the floor under each ankle, not

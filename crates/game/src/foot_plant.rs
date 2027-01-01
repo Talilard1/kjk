@@ -383,6 +383,9 @@ pub struct Feet {
     /// not key, `cast::held_nodes`) is put back before it is bent again, so
     /// the bends never add up from frame to frame.
     written: [[Option<(Quat, Quat)>; 3]; 2],
+    /// How high (game space, metres) the ground was that the body stood on in the last
+    /// planting.
+    ground: Option<f32>,
 }
 
 /// What `Feet::plant` did, for probes and dumps: how far the body was
@@ -427,6 +430,21 @@ impl Feet {
         for foot in &mut self.feet {
             foot.traced = None;
             foot.slope_at = None;
+        }
+    }
+
+    /// Takes the floors along to where the body is now, with the ground under it at the height
+    /// `ground`. A body whose legs jump by moves of their own keeps its feet on the floor and
+    /// reaches for it by itself. What is left of the planting fades out as it goes up, and
+    /// would pull the feet down to the floor as well.
+    pub(crate) fn rides(&mut self, ground: f32) {
+        let up = self.ground.map_or(0.0, |was| ground - was);
+        for floor in self
+            .feet
+            .iter_mut()
+            .filter_map(|foot| foot.floor_z.as_mut())
+        {
+            *floor += up;
         }
     }
 
@@ -492,6 +510,7 @@ impl Feet {
             .planted_ms
             .map_or(1e3, |was| ((ms - was) / 1000.0).clamp(0.0, 0.25)) as f32;
         self.planted_ms = Some(ms);
+        self.ground = Some(ground);
         let share = share.clamp(0.0, 1.0);
         if share <= 0.0 && self.settled() {
             self.wanted = 0.0;

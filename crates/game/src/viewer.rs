@@ -633,6 +633,9 @@ pub struct CreatureClips {
     /// The solver of a humanoid body's robe skirts and capes, where the
     /// solver moves them (`loose_parts::worn`).
     pub(crate) loose: Option<Arc<crate::loose_parts::Model>>,
+    /// What a droid built like a man, such as HK-47, moves by in the action
+    /// modes (`droid_build`).
+    pub droid: Option<Arc<asset_ja::droid::Build>>,
 }
 
 /// Effects the scene draws each frame, facing the camera: JA's FX
@@ -3408,6 +3411,15 @@ pub fn model(resolver: &Resolver, name: &str) -> Result<Option<ModelIr>, String>
     Ok(model_arc(resolver, name)?.map(|ir| (*ir).clone()))
 }
 
+/// `model` as the game draws it. The joints of a droid built like a man,
+/// such as HK-47, take a man's names, so that it moves and aims as every
+/// other character does (`asset_ja::droid`).
+fn drawn_model(model: &Model) -> ModelIr {
+    let mut ir = ModelIr::from_model(model);
+    asset_ja::droid::name_joints(&mut ir);
+    ir
+}
+
 pub(crate) fn model_arc(resolver: &Resolver, name: &str) -> Result<Option<Arc<ModelIr>>, String> {
     let key = model_cache_key(resolver, name);
     let scratch = current_speculative_scratch();
@@ -3437,7 +3449,7 @@ pub(crate) fn model_arc(resolver: &Resolver, name: &str) -> Result<Option<Arc<Mo
         return Ok(None);
     };
     if !has_references(&base.root) {
-        let ir = Arc::new(ModelIr::from_model(&base));
+        let ir = Arc::new(drawn_model(&base));
         if let Some(key) = key
             && !rules::task_budget::is_tainted_or_cancelled()
         {
@@ -3466,7 +3478,7 @@ pub(crate) fn model_arc(resolver: &Resolver, name: &str) -> Result<Option<Arc<Mo
         &mut attached,
         &mut vec![name.to_ascii_lowercase()],
     );
-    Ok(Some(Arc::new(ModelIr::from_model(&attached))))
+    Ok(Some(Arc::new(drawn_model(&attached))))
 }
 
 /// `model`'s own effects (`ModelFx::read`) with what its supermodel
@@ -5541,6 +5553,8 @@ pub struct CreatureLoad {
     /// and the creature clip's name), looked up once.
     named: BTreeMap<(String, bool, &'static str), Option<Arc<AnimationIr>>>,
     acted: BTreeMap<String, Vec<(u16, Arc<AnimationIr>)>>,
+    /// What each droid built like a man moves by, read once (`droid_build`).
+    droids: BTreeMap<String, Option<Arc<asset_ja::droid::Build>>>,
     /// The robe and cape solvers made for the bodies (`loose_parts::worn`).
     loose: crate::loose_parts::Wearables,
     /// Each body's emitters (`None`: it has none), read once.
@@ -6233,6 +6247,9 @@ impl CreatureLoad {
                 strides,
                 creature: creature_type,
                 loose: None,
+                droid: (self.droids.entry(look.body.clone()))
+                    .or_insert_with(|| droid_build(loaded, resolver, &body))
+                    .clone(),
             }
         };
         let body_index = models.len();
@@ -7001,6 +7018,18 @@ fn scripted_clips_in(
         }
     }
     Ok(acted)
+}
+
+/// What `body` moves by in the action modes if it is a droid built like a man,
+/// such as HK-47: its joints, and its own clips or those of its supermodels.
+/// `None` for any other body.
+pub(crate) fn droid_build(
+    cache: &mut BTreeMap<String, Option<ModelIr>>,
+    resolver: &Resolver,
+    body: &ModelIr,
+) -> Option<Arc<asset_ja::droid::Build>> {
+    let find = |name: &str| clip(cache, resolver, body, name).ok().flatten();
+    asset_ja::droid::Build::of(body, find).map(Arc::new)
 }
 
 /// A creature's clip: a creature model (types S and L) plays its `c…` name

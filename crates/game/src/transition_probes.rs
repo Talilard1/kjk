@@ -130,6 +130,7 @@ impl Assets {
         let gait_clips = gait::GaitClips {
             clips,
             strides: [1.5, 4.0],
+            droid: None,
         };
         let rest = rest_of(&ir);
         let body_rig = Arc::new(
@@ -322,6 +323,7 @@ impl RigState {
             hands: assets.ja.rig.hands.clone(),
             sabers: assets.ja.rig.sabers.clone(),
             events: Arc::clone(&assets.ja.rig.events),
+            acting: std::sync::OnceLock::new(),
         };
         let mut cast = Cast::new(
             rig,

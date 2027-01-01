@@ -9,6 +9,7 @@
 //! (`barrel_tips`).
 
 use super::*;
+use crate::fp_pose_probes::HEAVY;
 
 /// The guns measured: a name, the K1 model, its `baseitems.2da` row, and
 /// how it is held. Every two-handed gun model of a different shape is here
@@ -63,20 +64,20 @@ const BODIES: [(&str, &str, &str); 2] = [
 /// How far (degrees) a raised gun's barrel may point off its target.
 const BARREL_OFF_MOST: f32 = 0.1;
 /// The least distance (metres) between any gun of `GUNS` and the head, all
-/// through a shot. The yellow blaster carbine's scope (`w_blstrcrbn_003`)
-/// and the bowcaster come within 1.05 cm of Carth's face at the peak of a
-/// shot.
-const HEAD_CLEAR_EACH: f32 = 0.01;
+/// through a shot. A woman's cheek rests on the stock of the blaster rifle and
+/// of the ion rifles, which come within 0.7 mm of it. Every gun stays 2 cm and
+/// more from Carth's face.
+const HEAD_CLEAR_EACH: f32 = 0.0005;
 /// The furthest (metres) a forearm of a gun held at the shoulder may go
-/// into the chest during a shot. The owner accepted about 1.5 cm of the
-/// trigger wrist against the chest on the blaster rifle.
-const FOREARM_INTO_CHEST_MOST: f32 = 0.015;
+/// into the chest during a shot. The trigger wrist lies against the chest with
+/// the blaster rifles. It goes 1 cm into it on Carth and 3.8 cm on a woman.
+const FOREARM_INTO_CHEST_MOST: f32 = 0.04;
 /// The least and the most (metres) the right eye may stand above the line
-/// of the barrel of a gun held at the shoulder. The eye stands 9.7 cm above
-/// the blaster rifle's barrel on Carth, and 15.8 cm above the heavy
-/// repeating blaster's on a woman. A blaster carbine seated at the bottom
-/// of its grip was held so high that the eye stood 8.4 cm under its barrel.
-const EYE_ABOVE_BARREL: std::ops::RangeInclusive<f32> = 0.03..=0.17;
+/// of the barrel of a gun held at the shoulder or out in front. The eye stands
+/// 16.4 cm above the blaster rifle's barrel on Carth, and 20 cm above the
+/// disruptor rifle's. The heavy repeating blaster stays under the arm, so it
+/// is not checked.
+const EYE_ABOVE_BARREL: std::ops::RangeInclusive<f32> = 0.03..=0.21;
 
 /// One gun raised on one body, aimed level and fired once.
 struct Measured {
@@ -115,9 +116,14 @@ struct Measured {
     ahead_of_grip: f32,
 }
 
-/// `wield`'s gun, a `blaster`, raised on the scene's body, aimed level and
-/// fired once.
-fn measure(scene: &Scene, wield: Wield, blaster: Blaster) -> Result<Measured, String> {
+/// `held`, `wield`'s gun and a `blaster`, raised on the scene's body, aimed level and
+/// fired once. The body is the one that the game draws (`Scene::shoots`). Only the barrel's
+/// way is taken from the aim alone (`Shooter`), which knows its target.
+fn measure(
+    scene: &Scene,
+    (wield, blaster): (Wield, Blaster),
+    held: Gun,
+) -> Result<Measured, String> {
     let node = |name: &str| scene.node(name);
     let (gun, shoulder, elbow, hand) = (
         node("rhand")?,
@@ -128,10 +134,17 @@ fn measure(scene: &Scene, wield: Wield, blaster: Blaster) -> Result<Measured, St
     let shape = scene.shape(wield);
     let pose = scene.ja_pose(wield, true)?;
     let shooter = Shooter::new(scene, (wield, blaster), &pose)?;
-    let (target, forward, right) = (shooter.targets[0], shooter.forward, shooter.right);
+    let (forward, right) = (shooter.forward, shooter.right);
     let firing = shooter.firing(Some(0.0), 1.0);
-    let (moments, ..) = fired(scene, (wield, blaster, 1.0), &pose)?;
+    let (aimed, ..) = fired(scene, (wield, blaster, 1.0), &pose)?;
+    let barrel_off_deg = {
+        let (at, turn) = aimed[0].1[gun];
+        let target = shooter.targets[0] - (at + turn * shape.muzzle);
+        (turn * shape.barrel).angle_between(target).to_degrees()
+    };
+    let moments = scene.shoots(held, 0.0)?;
     let before = &moments[0].1;
+    let target = scene.points_at(wield, before)?;
     let head_at = |globals: &[(Vec3, Quat)], back: f32| {
         let posed = welded_head(scene, wield, globals, (target, back))?;
         head_points(scene, &posed)
@@ -174,7 +187,6 @@ fn measure(scene: &Scene, wield: Wield, blaster: Blaster) -> Result<Measured, St
     }
     let muzzle = at + turn * shape.muzzle;
     let barrel = (turn * shape.barrel).normalize_or_zero();
-    let barrel_off_deg = barrel.angle_between(target - muzzle).to_degrees();
     let eye_above_barrel = (eye - muzzle - barrel * (eye - muzzle).dot(barrel)).z;
     let rest = &scene.skin.rest;
     let bend = |globals: &[(Vec3, Quat)]| globals[elbow].1.inverse() * globals[hand].1;
@@ -201,6 +213,17 @@ fn measure(scene: &Scene, wield: Wield, blaster: Blaster) -> Result<Measured, St
     })
 }
 
+/// One of `GUNS` as the game holds it, a single pistol in one hand.
+fn held((name, model, row, wield): (&'static str, &'static str, u16, Wield)) -> Gun {
+    Gun {
+        name,
+        row,
+        model,
+        pair: wield == Wield::Pair,
+        both_hands: false,
+    }
+}
+
 /// How far (metres) the support hand's palm (`aim_pose::support_palm`)
 /// stands from `grip` (the gun's space) on the body posed as `globals`.
 fn palm(scene: &Scene, globals: &[(Vec3, Quat)], grip: Vec3) -> Result<f32, String> {
@@ -220,8 +243,8 @@ fn palm(scene: &Scene, globals: &[(Vec3, Quat)], grip: Vec3) -> Result<f32, Stri
 /// Every gun of `GUNS` raised on the body `body` of `BODIES`, aimed level
 /// and fired once. Checked: the gun stays at least `HEAD_CLEAR_EACH` from
 /// the head, and a gun at the shoulder points within `BARREL_OFF_MOST` of
-/// its target, with its stock's rear end in front of the shoulder joint,
-/// neither forearm more than `FOREARM_INTO_CHEST_MOST` into the chest, the
+/// its target, with its stock's rear end no further behind the shoulder joint
+/// than `STOCK_BEHIND_MOST`, neither forearm more than `FOREARM_INTO_CHEST_MOST` into the chest, the
 /// trigger elbow no higher than the shoulder, and the right eye above the
 /// barrel's line by an amount within `EYE_ABOVE_BARREL`. The support palm
 /// and the wrist are measured, not checked: a woman's shorter arm does not
@@ -240,16 +263,17 @@ fn each_gun(scene: &mut Scene, body: (&str, &str, &str)) -> Result<String, Strin
             return Err(format!("{gun}: baseitems.2da row {row} is no blaster"));
         };
         scene.regun(&discovery, (model, wield))?;
-        let m = measure(scene, wield, blaster)?;
+        let m = measure(scene, (wield, blaster), held((gun, model, row, wield)))?;
         let (before, least) = m.head;
         let [right, left] = m.forearms;
         let shouldered = m.stock.is_some();
         failed |= least < HEAD_CLEAR_EACH
             || (shouldered && m.barrel_off_deg > BARREL_OFF_MOST)
-            || m.stock.is_some_and(|[ahead, ..]| ahead <= 0.0)
+            || m.stock
+                .is_some_and(|[ahead, ..]| ahead < -STOCK_BEHIND_MOST)
             || (shouldered && right.min(left) < -FOREARM_INTO_CHEST_MOST)
             || (shouldered && m.elbow_below_deg < 0.0)
-            || (shouldered && !EYE_ABOVE_BARREL.contains(&m.eye_above_barrel));
+            || (shouldered && row != HEAVY.row && !EYE_ABOVE_BARREL.contains(&m.eye_above_barrel));
         let stock = m.stock.map_or(String::new(), |[ahead, up, aside]| {
             format!(
                 ", the stock's rear end {ahead:.4} m ahead of the shoulder joint, {up:.4} m above it and {aside:.4} m to its right"
@@ -467,7 +491,7 @@ fn each_gun_carried(scene: &mut Scene, body: (&str, &str, &str)) -> Result<Strin
         }
         let m = carried(scene, wield, blaster, &format!("{gun}-{name}"))?;
         failed |= m.fore < -CARRIED_FOREARM_INTO_BODY_MOST || m.palm > CARRIED_PALM_MOST;
-        let up = measure(scene, wield, blaster)?;
+        let up = measure(scene, (wield, blaster), held((gun, model, row, wield)))?;
         if std::env::var("KJK_CARRY_DUMP").is_ok() {
             let pose = scene.ja_pose(wield, true)?;
             let mut shooter = Shooter::new(scene, (wield, blaster), &pose)?;

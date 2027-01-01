@@ -176,7 +176,7 @@ pub(crate) struct Assets {
     /// head (`p_carthh`) has its eyes in its own space
     /// (`first_person::probe_head`). The eye follows them as it follows the
     /// drawn head in the game.
-    head: Option<(usize, Vec3)>,
+    head: Option<(usize, Vec3, Quat)>,
     /// JA's animations and skeleton as the game's levels hold them
     /// (`stage::anims`). The arena's stand-in table leaves the server's copy
     /// of the skeleton unposed, and with it the raise of a gun to the eye.
@@ -185,6 +185,11 @@ pub(crate) struct Assets {
 
 impl Assets {
     pub(crate) fn load() -> Result<Assets, String> {
+        Assets::of(("p_carthbb", "p_carthh"))
+    }
+
+    /// The same with the KOTOR 1 body model `body` and its head model `head`.
+    pub(crate) fn of((body, head): (&str, &str)) -> Result<Assets, String> {
         let ja = Ja::load()?;
         // The table with the skeleton the sim poses (`stage::anims`), as the
         // game's levels hold it.
@@ -194,14 +199,15 @@ impl Assets {
         }
         let index = crate::k1_index().ok_or("no K1 install")?;
         let resolver = crate::k1_open(&index, None)?;
-        let body = crate::viewer::model(&resolver, "p_carthbb")?.ok_or("p_carthbb: no model")?;
+        let model = |name: &str| crate::viewer::model(&resolver, name);
+        let body = model(body)?.ok_or(format!("{body}: no model"))?;
         let rest = rest_of(&body);
         let body_rig = Arc::new(BodyRig::new(&body, &ja.rig, Vec::new()));
         let skin = Skin::new(body_rig.model(), rest_places(&body_rig.rest));
-        let head = crate::viewer::model(&resolver, "p_carthh")?
-            .and_then(|head| crate::first_person::probe_head(&body, &head));
+        let name = head;
+        let head = model(name)?.and_then(|head| crate::first_person::probe_head(&body, &head));
         if head.is_none() {
-            return Err("p_carthh: no head to look through".into());
+            return Err(format!("{name}: no head to look through"));
         }
         Ok(Assets {
             head,
@@ -255,6 +261,70 @@ struct Case {
     turn: [f32; 2],
     /// The body is seen from outside (third person), not looked through.
     outside: bool,
+}
+
+/// How long before its shot a body seen from outside aims (`outside_shot`), in ms.
+const AIMS_MS: u64 = 1000;
+
+/// A moment of a posed body: when (ms), and the place and the turn of each of its nodes.
+pub(crate) type Moment = (f64, Vec<(Vec3, Quat)>);
+
+/// A body seen from outside, as the game draws it: it stands, aims `gun` at a point `pitch`
+/// degrees above level, and fires once at 0. Each step within `span` (ms) is a moment. The
+/// nodes stand in the body model's own space, where ahead is +Y.
+pub(crate) fn outside_shot(
+    assets: &mut Assets,
+    gun: Gun,
+    pitch: f32,
+    span: (f64, f64),
+) -> Result<Vec<Moment>, String> {
+    let mut case = Case::new(assets, gun)?;
+    let assets = &*assets;
+    case.outside = true;
+    let (mut drawn, mut shot) = (Vec::new(), None);
+    let mut aimed = 0;
+    while shot.is_none_or(|at| case.last_ms < at + span.1) {
+        let now = case.history.last().map_or(0, |snap| snap.time_ms);
+        let mut command = Command {
+            angles: sim::moves::view_angles(-pitch, 0.0),
+            ..Command::default()
+        };
+        if now >= SETTLE_MS {
+            command.holds |= sim::holds::AIM;
+            aimed += STEP_MS;
+        }
+        if aimed > AIMS_MS && shot.is_none() {
+            command.buttons |= sim::buttons::ATTACK;
+        }
+        if aimed > 3 * AIMS_MS {
+            return Err(format!("{}: it never fired", gun.name));
+        }
+        case.step(command);
+        let newest = case.history.last().map_or(0.0, |snap| snap.time_ms as f64);
+        if shot.is_none() && case.shot().is_some() {
+            shot = Some(newest);
+        }
+        let ms = newest - STEP_MS as f64 / 2.0;
+        case.draw(assets, ms, STEP_MS as f32);
+        let origin = crate::cast::blended(&case.history, case.id, ms)
+            .map(|at| Vec3::from_array(at.origin) * collision::UNIT)
+            .ok_or("no body")?;
+        let turn = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let nodes = case.nodes.iter().map(|&node| {
+            let at = case.global(node);
+            (
+                turn * (at.translation - origin),
+                (turn * at.rotation).normalize(),
+            )
+        });
+        drawn.push((ms, nodes.collect()));
+    }
+    let shot = shot.ok_or("it never fired")?;
+    Ok(drawn
+        .into_iter()
+        .map(|(ms, nodes)| (ms - shot, nodes))
+        .filter(|(ms, _)| *ms >= span.0)
+        .collect())
 }
 
 /// The triangles of a square bar up +Z from `from` to `to` (metres), `half`
@@ -409,6 +479,7 @@ impl Case {
             hands: assets.ja.rig.hands.clone(),
             sabers: assets.ja.rig.sabers.clone(),
             events: Arc::clone(&assets.ja.rig.events),
+            acting: std::sync::OnceLock::new(),
         };
         let mut cast = Cast::new(
             rig,
@@ -532,6 +603,7 @@ impl Case {
             tumbling: at.alive && sim::motion::tumbles(&at.state),
             sighted: figure.map_or(0.0, crate::cast::Figure::sighted),
             gun: figure.is_some_and(crate::cast::Figure::gun),
+            droid: figure.is_some_and(crate::cast::Figure::droid),
         });
         self.last_ms = ms;
         let planned = planning
@@ -595,17 +667,23 @@ impl Case {
         }
         self.draw_state.apply(&mut self.world);
         // The camera's eye, and the drawn head's eyes for the next frame.
-        let eyes = assets.head.and_then(|(hook, at)| {
-            let node = *self.nodes.get(hook)?;
-            Some(self.global(node).transform_point(at))
+        let head = assets.head.and_then(|(hook, at, rest)| {
+            let node = self.global(*self.nodes.get(hook)?);
+            Some(crate::first_person::DrawnHead {
+                eyes: node.transform_point(at),
+                turned: Some((
+                    node.translation,
+                    (node.rotation * rest.inverse()).normalize(),
+                )),
+            })
         });
-        self.head_eyes = eyes;
+        self.head_eyes = head.map(|head| head.eyes);
         if let Some(planning) = &planning {
             self.eye = if self.outside {
                 planning.eye_height
             } else {
                 let under = self.cast.drawn_under(self.id);
-                self.first.probe_seen(planning, eyes, under)
+                self.first.probe_seen(planning, head, under)
             };
         }
     }

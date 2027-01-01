@@ -290,6 +290,10 @@ pub fn probes() -> sim::probe::Checks {
             crate::first_person::eye_steadies_and_leans(),
         ),
         (
+            "the eye keeps to a body that turns over",
+            crate::first_person::eye_keeps_to_the_body(),
+        ),
+        (
             "window clamp and gait hand handle edge cases",
             rig_edge_cases(),
         ),

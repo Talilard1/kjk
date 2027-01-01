@@ -3496,6 +3496,11 @@ fn draw(
         let looking = first_person::Looking {
             body,
             planning,
+            // A weapon across the own back is kept from the eye. The body
+            // turns toward the way it runs, and a rifle on its back would
+            // stand before the eye as the player starts to the side. It
+            // still casts its shadow.
+            unseen: (view.me).map_or_else(Vec::new, |me| view.cast.back_roots(me)),
             // The weapons the body holds are not cut near the eye
             // (`first_person::NEAR_CUT_TAG`).
             weapons: view
@@ -3862,6 +3867,7 @@ fn own_planning(
         tumbling: rides_head(&at, ms),
         sighted: figure.map_or(0.0, cast::Figure::sighted),
         gun: figure.is_some_and(cast::Figure::gun),
+        droid: figure.is_some_and(cast::Figure::droid),
     })
 }
 

@@ -45,6 +45,10 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use bevy::math::Vec3;
 
+mod stands;
+
+pub(crate) use stands::seat_of;
+
 /// Whether [Aim] raises a gun to the eye in the first-person view (the
 /// Combat options' "Aim down the sights"). The options set it as they are
 /// applied (`settings`).
@@ -169,6 +173,9 @@ pub(crate) fn soft(x: f32, low: f32, high: f32, soft: f32) -> f32 {
 /// short of each it eases to a stop (`soft`).
 pub(crate) const CARRY_PITCH: [f32; 2] = [55.0, 65.0];
 pub(crate) const SIGHTS_PITCH: [f32; 2] = [75.0, 80.0];
+/// How far down and up the arms of a body seen from outside follow a look with pistols
+/// (degrees). The barrels go on from there and point where the look does.
+pub(crate) const PISTOL_ARMS_PITCH: [f32; 2] = [72.0, 75.0];
 const CARRY_SOFT: f32 = 12.0;
 /// Whether a gun held as `hold`, one of a pair or not (`pair`), follows a
 /// look all the way down and up while it is held before the eyes away from
@@ -275,15 +282,6 @@ impl GunPose {
             anchor: std::array::from_fn(|i| self.anchor[i] + by[i]),
             aim: std::array::from_fn(|i| self.aim[i] + by[i]),
         }
-    }
-
-    /// This pose with its anchor scaled by `reach`, keeping its barrel
-    /// direction unchanged. For a pistol (`length == 0`) the anchor is the
-    /// muzzle; for a stocked gun it is the stock seat, so scaling the anchor
-    /// fits the gun to the holder's arm length without shrinking or stretching
-    /// the gun's rigid barrel length.
-    pub(crate) fn scaled(self, reach: f32) -> GunPose {
-        self.moved(self.anchor.map(|part| part * (reach - 1.0)))
     }
 }
 
@@ -585,10 +583,9 @@ const OUTSIDE_REPEATER: Poses = Poses {
 /// shoulders: ahead, to the right, and down. A pistol is held so while the
 /// Combat option "Pistol grip" says One hand.
 ///
-/// - At the low ready the arm hangs loosely at the side. The muzzle stands
-///   0.40 m ahead, 0.24 m right and 0.68 m under the shoulders, beside the
-///   thigh, and the pistol points 45° down. At a run the pistol points 30°
-///   down.
+/// - The pistol is held up beside the head as its holder stands, walks and
+///   runs, at ease and in a fight (`UP_ONE`). It comes down for a shot and to
+///   aim, and goes back up after it (`Outside::pose`).
 /// - Ready, the elbow is bent and the forearm points ahead. The muzzle
 ///   stands 0.56 m ahead, 0.18 m right and 0.22 m under the shoulders, and
 ///   the pistol points level.
@@ -596,11 +593,20 @@ const OUTSIDE_REPEATER: Poses = Poses {
 ///   0.86 m ahead and 0.14 m right, level with the shoulders.
 const OUTSIDE_PISTOL: Poses = Poses {
     ready: GunPose::new([0.56, 0.18, 0.22], [3.00, 0.14, 0.22]),
-    ready_run: GunPose::new([0.52, 0.22, 0.30], [2.60, 0.22, 0.60]),
-    relaxed: GunPose::new([0.40, 0.24, 0.68], [1.46, 0.24, 1.74]),
-    relaxed_run: GunPose::new([0.42, 0.25, 0.58], [1.60, 0.25, 1.26]),
+    ready_run: UP_ONE[1],
+    relaxed: UP_ONE[0],
+    relaxed_run: UP_ONE[1],
     braced: GunPose::new([0.86, 0.14, 0.00], [3.00, 0.10, 0.00]),
 };
+
+/// A single pistol in one hand, held up beside the head (`OUTSIDE_PISTOL`): as its holder
+/// stands and walks, and in a run. The elbow is low and out, and the forearm is folded up, so
+/// the hand is level with the shoulder and beside it. The pistol points 78° up. In a run it is
+/// held a little lower and nearer.
+const UP_ONE: [GunPose; 2] = [
+    GunPose::new([0.21, 0.34, -0.40], [0.40, 0.42, -2.38]),
+    GunPose::new([0.24, 0.31, -0.37], [0.60, 0.42, -2.31]),
+];
 
 /// A pair of pistols' poses on a body seen from outside (`Outside::Pair`).
 /// The numbers are a gun's muzzle and the point
@@ -638,7 +644,54 @@ const OUTSIDE_PAIR: Poses = Poses {
     braced: GunPose::new([0.84, 0.19, 0.03], [3.00, 0.19, 0.03]),
 };
 
+/// How a droid built like a man, such as HK-47, holds each kind of gun at ease
+/// before the eyes. The first pose is for standing and walking, and the second
+/// is for running. Its own KOTOR clips hold a gun up at the ready
+/// (`asset_ja::droid`), and a body seen from outside shows that. Before the
+/// eyes the gun is held the same way, where everybody else lowers it.
+///
+/// - A rifle runs up out of the screen's lower right corner and points ahead
+///   and 36° up, with its muzzle 0.11 m above the eye. The clips `g7r1` and
+///   `walkrf` point it 21° to 29° up. At a run it is held across the chest and
+///   points 38° to the left and 17° up, as in `runrf`. The muzzle stands left
+///   of the crosshair then.
+/// - A heavy repeater is held a little lower, and points 34° up.
+/// - A pistol stands upright at the right side of the view, as in `g5r1`. The
+///   other hand is not on it. Each pistol of a pair stands so on its own side,
+///   as in `g6r1`.
+const HIGH_RIFLE: [GunPose; 2] = [
+    GunPose::new([-0.02, 0.26, 0.33], [1.60, 0.23, -0.85]),
+    GunPose::new([0.00, 0.28, 0.29], [1.51, -0.90, -0.29]),
+];
+const HIGH_HEAVY: [GunPose; 2] = [
+    GunPose::new([-0.02, 0.27, 0.37], [1.63, 0.25, -0.76]),
+    GunPose::new([-0.04, 0.31, 0.32], [1.51, -0.86, -0.16]),
+];
+const HIGH_PISTOL: [GunPose; 2] = [
+    GunPose::new([0.56, 0.29, -0.09], [1.06, 0.21, -1.97]),
+    GunPose::new([0.56, 0.29, -0.05], [1.20, 0.17, -1.85]),
+];
+/// How long two pistols take to go from up to the target, how long for a shot, and how
+/// long back up (seconds), as those of a droid seen from outside
+/// (`asset_ja::droid::Moves`).
+const LEVELS_S: [f32; 3] = [0.20, 0.09, 0.30];
+
 impl Hold {
+    /// The poses of a gun of a droid that holds it up at ease
+    /// (`HIGH_RIFLE`): `was` in all else. Two pistols are not held so.
+    pub(crate) fn held_high(self, was: Poses) -> Poses {
+        let [relaxed, relaxed_run] = match self {
+            Hold::Rifle => HIGH_RIFLE,
+            Hold::Heavy => HIGH_HEAVY,
+            Hold::Pistol | Hold::BothHands => HIGH_PISTOL,
+        };
+        Poses {
+            relaxed,
+            relaxed_run,
+            ..was
+        }
+    }
+
     pub(crate) fn poses(self) -> Poses {
         match self {
             Hold::Rifle => RIFLE,
@@ -764,7 +817,8 @@ impl Grip {
 /// ahead, to the right, and down.
 ///
 /// - At the low ready the pistol is held before the belt, in the middle of
-///   the body, and points 50° down.
+///   the body, and points 50° down. The elbows are out at the sides, and the
+///   forearms lie before the belly.
 /// - Ready, it is held out before the upper chest and points level. Its
 ///   muzzle stands 0.74 m ahead of the shoulders and 0.06 m under them.
 ///   The pistol fires from this stance when [Aim] is not held, so a shot
@@ -772,9 +826,9 @@ impl Grip {
 /// - Aiming, both arms push it out before the chin.
 const OUTSIDE_PISTOL_BOTH: Poses = Poses {
     ready: GunPose::new([0.74, 0.03, 0.06], [3.00, 0.03, 0.06]),
-    ready_run: GunPose::new([0.48, 0.04, 0.26], [1.90, 0.04, 0.64]),
-    relaxed: GunPose::new([0.42, 0.04, 0.62], [1.38, 0.04, 1.77]),
-    relaxed_run: GunPose::new([0.42, 0.05, 0.52], [1.57, 0.05, 1.48]),
+    ready_run: GunPose::new([0.55, 0.04, 0.26], [1.97, 0.04, 0.64]),
+    relaxed: GunPose::new([0.50, 0.04, 0.60], [1.46, 0.04, 1.75]),
+    relaxed_run: GunPose::new([0.50, 0.05, 0.50], [1.65, 0.05, 1.46]),
     braced: GunPose::new([0.84, 0.02, -0.10], [3.00, 0.02, -0.10]),
 };
 
@@ -841,11 +895,18 @@ impl Outside {
         matches!(self, Outside::Rifle | Outside::Repeater)
     }
 
+    /// Whether the gun is a pistol.
+    pub(crate) fn pistol(self) -> bool {
+        matches!(self, Outside::Pair(_) | Outside::Pistol(_))
+    }
+
     /// Which way the gun arm's elbow points at the low ready, ready and
     /// aiming: degrees out from straight down, and how far back as a share
     /// of that way's length (`asset_ja::rig::Aim::elbow_back`). None for a
-    /// rifle, whose elbows the stock at the shoulder and the carry place.
-    fn elbows(self) -> Option<[[f32; 2]; 3]> {
+    /// rifle, whose elbows the stock at the shoulder and the carry place. The
+    /// elbow of a `droid` points further out with a heavy repeating blaster,
+    /// since its trunk does not turn into the gun.
+    fn elbows(self, droid: bool) -> Option<[[f32; 2]; 3]> {
         match self {
             Outside::Pair(_) => Some(OUTSIDE_PAIR_ELBOWS),
             Outside::Pistol(both) => {
@@ -859,14 +920,16 @@ impl Outside {
             }
             Outside::Rifle => None,
             Outside::Repeater => Some(OUTSIDE_REPEATER_ELBOWS),
+            Outside::Heavy if droid => Some(OUTSIDE_REPEATER_ELBOWS),
             Outside::Heavy => Some(OUTSIDE_HEAVY_ELBOWS),
         }
     }
 
     /// The gun arm's elbow now, as `carry` has the gun: the angle out from
-    /// straight down (radians) and how far back.
-    pub(crate) fn elbow(self, carry: &Carry) -> Option<(f32, f32)> {
-        let [relaxed, ready, braced] = self.elbows()?;
+    /// straight down (radians) and how far back. The trunk is `turned` of the
+    /// way in its stance (`stands`). `droid` is as in `elbows`.
+    pub(crate) fn elbow(self, carry: &Carry, turned: f32, droid: bool) -> Option<(f32, f32)> {
+        let [relaxed, ready, braced] = self.elbows_turned(carry, turned, self.elbows(droid)?);
         let part = |i: usize| carry.mix_outside([relaxed[i], ready[i], braced[i]]);
         Some((part(0).to_radians(), part(1)))
     }
@@ -892,11 +955,13 @@ impl Outside {
 /// point down and a little out.
 const OUTSIDE_PAIR_ELBOWS: [[f32; 2]; 3] = [[12.0, 1.0], [20.0, 0.3], [25.0, 0.0]];
 /// The same for a single pistol in one hand, and in both hands.
-const OUTSIDE_PISTOL_ELBOWS: [[f32; 2]; 3] = [[12.0, 1.0], [20.0, 0.3], [20.0, 0.0]];
-const OUTSIDE_PISTOL_BOTH_ELBOWS: [[f32; 2]; 3] = [[35.0, 0.6], [40.0, 0.3], [30.0, 0.0]];
+const OUTSIDE_PISTOL_ELBOWS: [[f32; 2]; 3] = [[18.0, 0.2], [20.0, 0.3], [20.0, 0.0]];
+const OUTSIDE_PISTOL_BOTH_ELBOWS: [[f32; 2]; 3] = [[45.0, 0.0], [40.0, 0.3], [30.0, 0.0]];
 /// The same for the heavy repeating blaster carried under the forearm, and
-/// for a lighter repeating blaster with its stock under the arm.
-const OUTSIDE_HEAVY_ELBOWS: [[f32; 2]; 3] = [[37.0, 1.1], [37.0, 1.1], [37.0, 1.1]];
+/// for a lighter repeating blaster with its stock under the arm. The elbow
+/// hangs nearer to the body with the heavy one. Further out, the upper arm
+/// would stand off the body like a wing as the gun aims down.
+const OUTSIDE_HEAVY_ELBOWS: [[f32; 2]; 3] = [[16.0, 1.5], [20.0, 1.3], [20.0, 1.3]];
 const OUTSIDE_REPEATER_ELBOWS: [[f32; 2]; 3] = [[37.0, 1.1], [37.0, 1.1], [37.0, 1.1]];
 
 /// How a man stands with each kind of gun at the low ready, ready and
@@ -990,8 +1055,13 @@ pub(crate) struct Carry {
     pub(crate) run: f32,
     pub(crate) brace: f32,
     pub(crate) sight: f32,
+    /// How far pistols that are held up are down on the target (0 to 1,
+    /// `LEVELS_S`).
+    level: f32,
     stride: f32,
     pace: f32,
+    /// How far it crouches (0 to 1, eased).
+    crouch: f32,
     /// The view angles at the last step (degrees: pitch down, yaw left),
     /// and how far the gun lags behind the view's turn (degrees: muzzle up,
     /// muzzle to the left, `LAG_S`).
@@ -1010,15 +1080,25 @@ pub(crate) struct Doing {
     /// It fired within the last moments, or it aims or charges a shot: no
     /// run pose, whatever its speed.
     pub shooting: bool,
+    /// It fired within the last quarter of a second.
+    pub fired: bool,
+    /// It is a person with two pistols, or with one in one hand, seen from outside. They are
+    /// held up while they are ready, and come down only for a shot and to aim (`UP_PAIR`,
+    /// `UP_ONE`).
+    pub holds_up: bool,
     /// How far the sim has the gun raised by [Aim] or a special (0 to 1,
     /// eased), and whether this gun goes to the eye for it. A gun that
     /// does not is pulled in instead (`Poses::braced`).
     pub raised: f32,
     pub to_eye: bool,
-    /// How fast it moves over the ground (metres a second), and whether it
-    /// stands on the ground.
+    /// How fast it moves over the ground (metres a second), whether it
+    /// stands on the ground, and whether it crouches.
     pub speed: f32,
     pub grounded: bool,
+    pub crouched: bool,
+    /// It is a droid that moves by itself (`cast::droid`), seen from outside. In the air its
+    /// gun stays where its run has it, because its leap is one long stride.
+    pub strides: bool,
     /// Its view angles (degrees: pitch down, yaw left), for the gun's lag
     /// behind the view's turn.
     pub view: [f32; 2],
@@ -1034,6 +1114,7 @@ impl Carry {
             .filter(|dt| (0.0..0.25).contains(dt));
         self.ms = Some(ms);
         let ready = if doing.ready { 1.0 } else { 0.0 };
+        let crouch = if doing.crouched { 1.0 } else { 0.0 };
         let pace = if doing.grounded {
             doing.speed / RUN_SPEED
         } else {
@@ -1042,6 +1123,8 @@ impl Carry {
         let running = !doing.shooting && doing.grounded;
         let run = if running {
             smoothstep(RUN_FROM.0, RUN_FROM.1, pace)
+        } else if doing.strides && !doing.shooting {
+            self.run
         } else {
             0.0
         };
@@ -1051,9 +1134,21 @@ impl Carry {
             (doing.raised, 0.0)
         };
         let view = self.view.replace(doing.view);
+        // Two pistols that are held up come down as they are raised to aim and for a shot.
+        // Those of a droid also come down when they are ready and it does not run.
+        let stays = |run: f32| {
+            if doing.holds_up {
+                doing.shooting
+            } else {
+                doing.ready && run < 0.5
+            }
+        };
+        let on_target = stays(self.run) || doing.raised > 0.05 || doing.fired;
         let Some(dt) = dt else {
             (self.ready, self.run, self.brace, self.sight) = (ready, run, brace, sight);
+            self.level = f32::from(stays(run) || doing.raised > 0.05);
             self.pace = pace;
+            self.crouch = crouch;
             self.lag = [0.0; 2];
             self.arrived_ms = None;
             return;
@@ -1062,12 +1157,20 @@ impl Carry {
             *value += (target - *value) * (1.0 - (-dt / seconds).exp());
         };
         let ready_s = if ready > self.ready { READY_S } else { RELAX_S };
+        let [down_s, shot_s, up_s] = LEVELS_S;
+        self.level = if on_target {
+            self.level + dt / if doing.fired { shot_s } else { down_s }
+        } else {
+            self.level - dt / up_s
+        }
+        .clamp(0.0, 1.0);
         let was_sight = self.sight;
         ease(&mut self.ready, ready, ready_s);
         ease(&mut self.run, run, RUN_S);
         ease(&mut self.brace, brace, BRACE_S);
         ease(&mut self.sight, sight, SIGHT_S);
         ease(&mut self.pace, pace, PACE_S);
+        ease(&mut self.crouch, crouch, PACE_S);
         if was_sight < SETTLE_FROM && self.sight >= SETTLE_FROM {
             self.arrived_ms = Some(ms);
         } else if !doing.to_eye || (sight < was_sight && self.sight < SETTLE_FROM) {
@@ -1117,6 +1220,12 @@ impl Carry {
     /// and how far pulled in, offset by `fp_tune::Tune::gun`.
     pub(crate) fn pose(&self, poses: &Poses) -> GunPose {
         self.pose_outside(poses).moved(crate::fp_tune::get().gun)
+    }
+
+    /// How far those pistols are on the target (0 to 1). They follow the view as far, as
+    /// other guns do as far as they are ready (`follows_view`).
+    pub(crate) fn on_target(&self) -> f32 {
+        smoothstep(0.0, 1.0, self.level)
     }
 
     /// The pose held now for a third-person body seen from outside (no
@@ -1297,21 +1406,33 @@ pub(crate) fn gun_up(barrel: Vec3, up: Vec3, roll_deg: f32) -> Vec3 {
 /// before its chest wherever its head looks.
 #[cfg(feature = "probes")]
 pub(crate) fn carried_outside(pose: GunPose, shape: (f32, f32), yaw: f32) -> (Vec3, Vec3) {
-    carried_outside_looking(pose, shape, [0.0, yaw])
+    carried_outside_looking(pose, shape, [0.0, yaw], CARRY_PITCH)
 }
 
 /// Where a gun carried by a body seen from outside stands, as
 /// `carried_outside` gives it, in a frame turned to the look's `pitch` as
-/// well as its `yaw` (degrees, as the view's angles), its pitch limited as
-/// a gun at ease's is (`CARRY_PITCH`). Every gun seen from outside is held
+/// well as its `yaw` (degrees, as the view's angles). The frame follows the pitch as far
+/// as `most` says (down and up, degrees): `CARRY_PITCH` for a rifle or a repeating
+/// blaster, and `PISTOL_ARMS_PITCH` for a pistol. Every gun seen from outside is held
 /// so (`Outside`).
 pub(crate) fn carried_outside_looking(
     pose: GunPose,
     shape: (f32, f32),
     [pitch, yaw]: [f32; 2],
+    most: [f32; 2],
 ) -> (Vec3, Vec3) {
-    let axes = carry_axes([pitch, yaw, 0.0], CARRY_PITCH);
+    let axes = carry_axes([pitch, yaw, 0.0], most);
     held(pose, shape, [0.0; 3], axes)
+}
+
+/// The `muzzle` of a gun and the point that it aims at, where a body holds it whose arms are
+/// `reach` times as long as those that the stances were measured on (`cast::BodyRig::reach`).
+/// The gun stands that much nearer or further and points the same way. A long gun is as long
+/// in a shorter arm, so only the end of its stock, `length` behind the muzzle, comes nearer.
+pub(crate) fn fitted((muzzle, aim): (Vec3, Vec3), length: f32, reach: f32) -> (Vec3, Vec3) {
+    let gun = (aim - muzzle).normalize_or_zero() * length;
+    let nearer = (muzzle - gun) * reach + gun;
+    (nearer, nearer + (aim - muzzle))
 }
 
 /// The probes of this module (`kjk sim probes --only "first person guns"`).
@@ -1390,6 +1511,52 @@ mod checks {
 
     fn check(ok: bool, what: String) -> Result<String, String> {
         if ok { Ok(what) } else { Err(what) }
+    }
+
+    /// Fitting an outside pose to a shorter arm (`fitted`) brings the end of a long gun's
+    /// stock, or a pistol's muzzle, nearer. The barrel keeps its way and its length, so the
+    /// stock of a rifle or of a repeating blaster stays ahead of a woman's chest instead of
+    /// sinking into it.
+    pub(crate) fn reach_keeps_barrel_length() -> Result<String, String> {
+        let reach = 0.87;
+        for (poses, length, ahead_of_shoulders) in [
+            (OUTSIDE_RIFLE, 0.75, true),
+            (OUTSIDE_REPEATER, 0.80, true),
+            (OUTSIDE_HEAVY, 0.90, false),
+        ] {
+            for pose in [poses.ready, poses.relaxed, poses.braced] {
+                let (m0, a0) = carried_outside(pose, (length, 1.0), 0.0);
+                let (m1, a1) = fitted((m0, a0), length, reach);
+                let b0 = (a0 - m0).normalize_or_zero();
+                let b1 = (a1 - m1).normalize_or_zero();
+                let seat0 = m0 - b0 * length;
+                let seat1 = m1 - b1 * length;
+                if b0.dot(b1) < 0.9999 {
+                    return Err(format!("barrel direction turned: {b0:.3} vs {b1:.3}"));
+                }
+                if (seat1 - seat0 * reach).length() > 1e-4 {
+                    return Err(format!(
+                        "seat did not scale with reach: {seat1:.3} vs {:.3}",
+                        seat0 * reach
+                    ));
+                }
+                if ((m1 - seat1).length() - length).abs() > 1e-4 {
+                    return Err(format!(
+                        "barrel length changed: {:.3} vs {length:.3}",
+                        (m1 - seat1).length()
+                    ));
+                }
+                if ahead_of_shoulders && seat1.x < 0.0 {
+                    return Err(format!("scaled stock seat behind shoulders: {seat1:.3}"));
+                }
+            }
+        }
+        let (pm0, pa0) = carried_outside(OUTSIDE_PISTOL.ready, (0.0, 1.0), 0.0);
+        let (pm1, _) = fitted((pm0, pa0), 0.0, reach);
+        check(
+            (pm1 - pm0 * reach).length() <= 1e-4,
+            format!("pistol muzzle {pm1:.3} vs {:.3}", pm0 * reach),
+        )
     }
 
     /// The carry frame `CARRY_PITCH` follows the view up to a steep look and
@@ -1585,6 +1752,29 @@ mod checks {
                 shown.push(down);
             }
         }
+        // A droid's high ready: the muzzle stands in the upper half of the
+        // screen and right of the middle, and the barrel points at least 30°
+        // up. At a run no muzzle stands before the crosshair.
+        for ([eased, run], length) in [(HIGH_RIFLE, 0.75), (HIGH_HEAVY, 0.8), (HIGH_PISTOL, 0.0)] {
+            let [across, down] = on_screen(eased, length);
+            let up = (eased.anchor[2] - eased.aim[2])
+                .atan2(eased.aim[0] - eased.anchor[0])
+                .to_degrees();
+            let aside = on_screen(run, length)[0];
+            if !(0.60..=0.85).contains(&across)
+                || !(0.25..=0.45).contains(&down)
+                || up < 30.0
+                || (0.42..=0.60).contains(&aside)
+            {
+                return Err(format!(
+                    "a droid's muzzle shows {:.0}% across and {:.0}% down, {up:.0}° up, and \
+                     {:.0}% across at a run",
+                    across * 100.0,
+                    down * 100.0,
+                    aside * 100.0
+                ));
+            }
+        }
         let [across, down] = on_screen(RIFLE.ready, 0.75);
         let eased = on_screen(RIFLE.relaxed, 0.75)[1];
         let pistol = on_screen(PISTOL.relaxed, 0.0)[1];
@@ -1682,10 +1872,18 @@ mod checks {
                 }
             }
         }
-        for pose in [OUTSIDE_PISTOL.relaxed, OUTSIDE_PISTOL.relaxed_run] {
+        for pose in [OUTSIDE_PAIR.relaxed, OUTSIDE_PAIR.relaxed_run] {
             let (muzzle, _) = carried_outside(pose, (0.0, 1.0), 0.0);
             if ahead(muzzle) < 0.40 || right(muzzle) < 0.1 || muzzle.z > -0.2 {
                 return Err(format!("a pistol's muzzle {muzzle:.2}"));
+            }
+        }
+        // A single pistol in one hand is held up beside the head.
+        for pose in [OUTSIDE_PISTOL.relaxed, OUTSIDE_PISTOL.relaxed_run] {
+            let (muzzle, aim) = carried_outside(pose, (0.0, 1.0), 0.0);
+            let barrel = (aim - muzzle).normalize_or_zero();
+            if muzzle.z < 0.15 || right(muzzle) < 0.15 || barrel.z < 0.8 {
+                return Err(format!("a pistol held up has its muzzle at {muzzle:.2}"));
             }
         }
         // Turned a quarter left, ahead is the game's +Y.
@@ -1703,53 +1901,6 @@ mod checks {
         )
     }
 
-    /// Scaling an outside pose for a shorter arm (`GunPose::scaled`) scales
-    /// the anchor (the stock seat for a stocked gun, or the muzzle for a
-    /// pistol) without changing the barrel's direction or shrinking its rigid
-    /// length, so a rifle or heavy repeater's stock stays ahead of a female
-    /// body's chest instead of sinking into it.
-    pub(crate) fn reach_keeps_barrel_length() -> Result<String, String> {
-        let reach = 0.87;
-        for (poses, length, ahead_of_shoulders) in [
-            (OUTSIDE_RIFLE, 0.75, true),
-            (OUTSIDE_REPEATER, 0.80, true),
-            (OUTSIDE_HEAVY, 0.90, false),
-        ] {
-            for pose in [poses.ready, poses.relaxed, poses.braced] {
-                let (m0, a0) = carried_outside(pose, (length, 1.0), 0.0);
-                let (m1, a1) = carried_outside(pose.scaled(reach), (length, 1.0), 0.0);
-                let b0 = (a0 - m0).normalize_or_zero();
-                let b1 = (a1 - m1).normalize_or_zero();
-                let seat0 = m0 - b0 * length;
-                let seat1 = m1 - b1 * length;
-                if b0.dot(b1) < 0.9999 {
-                    return Err(format!("barrel direction turned: {b0:.3} vs {b1:.3}"));
-                }
-                if (seat1 - seat0 * reach).length() > 1e-4 {
-                    return Err(format!(
-                        "seat did not scale with reach: {seat1:.3} vs {:.3}",
-                        seat0 * reach
-                    ));
-                }
-                if ((m1 - seat1).length() - length).abs() > 1e-4 {
-                    return Err(format!(
-                        "barrel length changed: {:.3} vs {length:.3}",
-                        (m1 - seat1).length()
-                    ));
-                }
-                if ahead_of_shoulders && seat1.x < 0.0 {
-                    return Err(format!("scaled stock seat behind shoulders: {seat1:.3}"));
-                }
-            }
-        }
-        let (pm0, _) = carried_outside(OUTSIDE_PISTOL.ready, (0.0, 1.0), 0.0);
-        let (pm1, _) = carried_outside(OUTSIDE_PISTOL.ready.scaled(reach), (0.0, 1.0), 0.0);
-        check(
-            (pm1 - pm0 * reach).length() <= 1e-4,
-            format!("pistol muzzle {pm1:.3} vs {:.3}", pm0 * reach),
-        )
-    }
-
     /// The gun goes ready at once in a fight and eases after it. It takes
     /// the run pose at a full run, not at a jog and not while shooting. It
     /// reaches the eye a little after the sim's raise, never in one step.
@@ -1757,10 +1908,14 @@ mod checks {
         let doing = Doing {
             ready: false,
             shooting: false,
+            fired: false,
+            holds_up: false,
             raised: 0.0,
             to_eye: true,
             speed: 0.0,
             grounded: true,
+            crouched: false,
+            strides: false,
             view: [0.0; 2],
         };
         let mut carry = Carry::default();
@@ -1828,10 +1983,14 @@ mod checks {
             let doing = Doing {
                 ready: true,
                 shooting: raised > 0.0,
+                fired: false,
+                holds_up: false,
                 raised,
                 to_eye: true,
                 speed,
                 grounded: true,
+                crouched: false,
+                strides: false,
                 view: [0.0; 2],
             };
             let mut carry = Carry::default();
@@ -1919,10 +2078,14 @@ mod checks {
             let doing = |view: [f32; 2]| Doing {
                 ready: true,
                 shooting: false,
+                fired: false,
+                holds_up: false,
                 raised,
                 to_eye: true,
                 speed: 0.0,
                 grounded: true,
+                crouched: false,
+                strides: false,
                 view,
             };
             let mut view = [0.0_f32; 2];
@@ -1965,10 +2128,14 @@ mod checks {
         let doing = |raised: f32| Doing {
             ready: true,
             shooting: false,
+            fired: false,
+            holds_up: false,
             raised,
             to_eye: true,
             speed: 0.0,
             grounded: true,
+            crouched: false,
+            strides: false,
             view: [0.0; 2],
         };
         let mut carry = Carry::default();

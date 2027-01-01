@@ -1233,15 +1233,21 @@ its upper body, T3-M4's whole). `kjk combat grenades k1`: 20 checks.
 
 How `kjk play` shows a throw (from the snapshots alone; the survey is the
 journal's `grenade-visuals/SURVEY.md`):
-- The thrower plays KOTOR's grenade throw (`spells.2da` `castanim`
-  `throw`: `animations.2da`'s `throwgren`) over its upper body
-  (`torsoupr_g` down; legs and torso aim stay JA's; `acting::Throw`): the
-  charge draws the hand back in 450 ms and holds it there, the release
-  brings it over the head in 90 ms as the sim throws, and the clip plays
-  out (KOTOR's own pace is 550 and 270 ms; the throw is on the button's
-  release, so the clip is fitted to it). Humanoid bodies only: droids' own
-  `throwgren` is not played. A readied grenade is held in the clip's first
-  pose until the charge starts (`acting::READY_AT`).
+- The thrower throws with its whole body (`asset_ja::act::throw`). While a
+  grenade is readied, both hands hold it before the belly. The charge steps
+  the left foot ahead, puts the weight on the back foot, draws the right hand
+  back behind the head and points the left arm where the throw goes. The
+  longer the charge, the further back the hand goes. The release brings the
+  hand over the head within 60 ms, because the sim throws on the button's
+  release. The weight goes onto the front foot, the back heel comes up, and
+  the hand follows through across the body. Only a thrower who stands moves
+  the feet like this. One who walks or runs has JA's own legs. The weapons
+  hang where they are holstered meanwhile.
+- HK-47 throws with his own `throwgren`. A body that fires a wrist launcher
+  plays KOTOR's own clip over its upper body (`acting::Throw`), and so does a
+  body whose joints JA's animations do not fit.
+- Before the own eyes the left hand reaches out toward where the grenade is
+  to go and is pulled down as it is thrown (`cast::grenade_off_hand`).
 - A readied grenade is drawn in the holder's right hand as its kind's model.
   It is unlit until the charge starts, and from then on it glows yellow as
   it does in flight (`grenade_view`).
@@ -1908,6 +1914,41 @@ person the player's gun moves back along the line of sight and its muzzle
 lifts, and no bone of the body turns. None of this changes where a shot
 goes, since the sim's skeleton and its aim are never touched. The probes
 are `kjk sim probes --only "firing motion"`.
+
+**How a person stands with a gun, seen from outside** (`fp_hands::Outside`,
+`fp_hands::stands`). Each kind of gun has its poses for the arms and a stance
+for the legs and the trunk (`asset_ja::act::Stance`), one at rest and one on
+the target. Men and women stand alike. The places of a woman's guns are
+fitted to her shorter arms.
+- One pistol in one hand is held up beside the head and points up
+  (`UP_ONE`). For a shot and to aim it only tips down onto the target
+  (`POINTED_ONE`) and goes back up after the last shot. The free arm swings
+  against the legs as the character walks.
+- Two pistols are held up beside the head in the same way (`UP_PAIR`,
+  `POINTED_PAIR`).
+- One pistol in both hands is pushed out before the chest. The left foot is
+  ahead, the knees are bent and the shoulders are in front of the hips
+  (`POINTED_STANDS_BOTH`).
+- A rifle and a repeating blaster have the stock in the shoulder. The knees
+  are bent, and the body leans into the gun.
+- A long gun without a stock, such as the blaster carbine and the disruptor
+  rifle, is held out in front of the body with both hands
+  (`weapons::STOCKLESS_GRIP`).
+- The feet stay on their spot of the floor while the character stands
+  (`docs/SKELETON.md`, "The body's own acting").
+
+**The fingers round a gun** (`asset_ja::trigger`, `cast::gun_hands`). Every
+hand that holds a gun closes its fingers round it, seen from outside and
+before the own eyes. The first finger of the right hand goes to where the
+trigger is, because KOTOR's gun models have no trigger of their own. The
+other fingers go round the front of the grip until their flesh touches it,
+and the thumb goes over its back. The left hand under a long gun touches it
+with the palm and closes round its far side. All of it is worked out from the
+meshes of the hand and of the gun, once for each body and each gun, on a
+thread of its own (`trigger::hold`). The gun lies in the hand where the
+fingers fit round it, and its muzzle stays where the hold has it. A hand that
+cannot be closed so takes the fingers of KOTOR's own ready stance before the
+eyes (`cast::hold_guns`).
 
 ```bash
 kjk play --stage end_m01aa --arrive wp_end_weld01_02 --hostile end_sith2 \

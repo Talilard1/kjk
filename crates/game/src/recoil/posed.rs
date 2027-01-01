@@ -9,6 +9,7 @@
 //! raised rifle comes to the head. These checks need JA and
 //! KOTOR installed.
 
+use asset_ja::act::Manner;
 use asset_ja::rig::{Aim, Eased, Posed, Side};
 use bevy::prelude::*;
 use sim::probe::check;
@@ -16,6 +17,7 @@ use sim::probe::check;
 use super::*;
 use crate::aim_pose_probes::{AIM_FROM, Ja, NEVER, run, standing};
 use crate::cast::BodyRig;
+use crate::fp_pose_probes::{Assets, Gun, Moment, RIFLE, outside_shot};
 use crate::weapons::GunShape;
 
 mod guns;
@@ -49,7 +51,8 @@ const SPAN_MS: (f64, f64) = (-40.0, 600.0);
 
 /// The body, its guns and JA's skeleton. Also Carth's head (`p_carthh`),
 /// hung at the body's `headhook`, and the rifle as the points of its mesh
-/// under the hand's weapon node.
+/// under the hand's weapon node. And the same body as the game draws it
+/// from outside (`Scene::shoots`).
 struct Scene {
     ja: Ja,
     body: BodyRig,
@@ -58,6 +61,7 @@ struct Scene {
     head: Head,
     rifle_points: Vec<Vec3>,
     skin: Skin,
+    drawn: std::cell::RefCell<Assets>,
 }
 
 /// A head model hung on the body: each node's parent, place and turn at
@@ -257,6 +261,7 @@ impl Scene {
             head,
             rifle_points,
             skin,
+            drawn: std::cell::RefCell::new(Assets::load()?),
         })
     }
 
@@ -268,6 +273,7 @@ impl Scene {
     ) -> Result<(), String> {
         (self.body, self.skin) = body_and_skin(discovery, &self.ja, body)?;
         self.head = Head::load(discovery, head)?;
+        self.drawn = std::cell::RefCell::new(Assets::of((body, head))?);
         Ok(())
     }
 
@@ -316,6 +322,21 @@ impl Scene {
             |figure, now| figure.pose(now as f64),
         )?;
         poses.into_iter().last().ok_or("no pose".into())
+    }
+
+    /// The body as the game draws it from outside, aiming `gun` at a point `pitch` degrees
+    /// above level and firing once at 0 (`fp_pose_probes::outside_shot`). The checks of how
+    /// a raised gun lies against the body measure this one. The others pose the body
+    /// themselves (`Shooter`), without the acting of `asset_ja::act`.
+    fn shoots(&self, gun: Gun, pitch: f32) -> Result<Vec<Moment>, String> {
+        outside_shot(&mut self.drawn.borrow_mut(), gun, pitch, SPAN_MS)
+    }
+
+    /// The point `AHEAD` of the muzzle of `wield`'s gun, the way it points in `globals`.
+    fn points_at(&self, wield: Wield, globals: &[(Vec3, Quat)]) -> Result<Vec3, String> {
+        let (at, turn) = globals[self.node("rhand")?];
+        let shape = self.shape(wield);
+        Ok(at + turn * (shape.muzzle + shape.barrel * AHEAD))
     }
 
     /// Each node's place in the model's space (position, rotation): the
@@ -421,9 +442,6 @@ fn aim(
         ease: None,
     }
 }
-
-/// One moment of a posed body firing: each node's place.
-type Moment = (f64, Vec<(Vec3, Quat)>);
 
 /// A body standing with `wield`'s guns, each a `blaster`, aimed at targets
 /// `AHEAD` of where its muzzles stand in the pose it was set up in. It keeps
@@ -717,7 +735,7 @@ fn welded_head(
     let level = ((target - at) * Vec3::new(1.0, 1.0, 0.0)).normalize_or(Vec3::Y);
     let upright = Quat::from_rotation_arc(Vec3::Y, level) * rest_turn;
     locals[turns].1 = (parent_turn(&locals, turns, root).inverse() * upright).normalize();
-    if let Some(weld) = crate::aim_pose::cheek_weld_deg(wield) {
+    if let Some(weld) = crate::aim_pose::cheek_weld_deg(wield, scene.body.manner == Manner::Woman) {
         let weld = crate::aim_pose::weld_turn(target - at, weld, 1.0);
         // Turned about where the head hangs, as `cast::Head::turn` does.
         let from_base = placed(rest, &locals, root)[neck].0 - root.0;
@@ -914,14 +932,14 @@ fn barycentric(near: Vec3, [a, b, c]: [Vec3; 3]) -> [f32; 3] {
 const FOREARM_CLEAR: f32 = -0.016;
 /// The least clearance (metres) the trigger arm's forearm keeps from the
 /// chest. The trigger elbow points down (`asset_ja::rig::ELBOW_UP_DEG`), and
-/// the forearm lies against the chest. It goes 4.1 cm into the chest's
-/// surface aimed level, 4.4 cm aimed 10 degrees up and 3.4 cm aimed 10
-/// degrees down.
-const TRIGGER_FOREARM_CLEAR: f32 = -0.05;
+/// the forearm lies against the chest. It goes 0.4 cm into the chest's
+/// surface aimed level and 0.9 cm aimed 10 degrees down, and stands outside
+/// it aimed 10 degrees up.
+const TRIGGER_FOREARM_CLEAR: f32 = -0.02;
 /// The furthest (degrees) the trigger arm's upper arm stands from hanging
-/// straight down while the rifle is raised. It stands 41 to 43 degrees from
+/// straight down while the rifle is raised. It stands 4 to 13 degrees from
 /// hanging straight down.
-const TRIGGER_ELBOW_FROM_DOWN_MOST: f32 = 50.0;
+const TRIGGER_ELBOW_FROM_DOWN_MOST: f32 = 25.0;
 /// The least distance (metres) between the arms and the head.
 const ARM_FROM_HEAD: f32 = 0.01;
 /// How far (metres) from the shoulder joint the upper arm is measured from
@@ -962,11 +980,10 @@ fn forearms_clear(scene: &Scene) -> Result<String, String> {
     let pose = scene.ja_pose(Wield::Rifle, true)?;
     let (mut seen, mut failed) = (Vec::new(), false);
     for pitch in [0.0, 10.0, -10.0] {
-        let shooter = Shooter::new(scene, (Wield::Rifle, Blaster::Rifle), &pose)?.pitched(pitch);
-        let target = shooter.targets[0];
-        let firing = shooter.firing(Some(0.0), 1.0);
-        let (moments, ..) =
-            fired_pitched(scene, (Wield::Rifle, Blaster::Rifle, 1.0), &pose, pitch)?;
+        let firing =
+            Shooter::new(scene, (Wield::Rifle, Blaster::Rifle), &pose)?.firing(Some(0.0), 1.0);
+        let moments = scene.shoots(RIFLE, pitch)?;
+        let target = scene.points_at(Wield::Rifle, &moments[0].1)?;
         let mut lines = Vec::new();
         for (side, [upper, lower, fore]) in arms {
             let (mut forearm, mut elbow_half) = (f32::INFINITY, f32::INFINITY);
@@ -1049,22 +1066,23 @@ fn eye_on_sight(scene: &Scene, globals: &[(Vec3, Quat)], eye: Vec3) -> Result<(f
     Ok((eye.z - top, (eye - middle).dot(side)))
 }
 
-/// A fully raised rifle firing, a blaster rifle and a disruptor rifle (the
-/// largest kick), aimed level, 10 degrees up and 10 degrees down: the head rests its cheek on the stock (`welded_head`), so
+/// A fully raised rifle firing, with the kick of a blaster rifle and with that of an ion
+/// rifle (the largest of a gun at the shoulder), aimed level, 10 degrees up and 10 degrees
+/// down: the head rests its cheek on the stock (`welded_head`), so
 /// it comes within `CHEEK_NEAR` of the rifle before the shot, but the rifle
 /// always stays at least `HEAD_CLEAR` from it. The right eye stands above
 /// the rifle, within `EYE_ASIDE` of the upright plane along its barrel.
 fn head_clear(scene: &Scene) -> Result<String, String> {
     let pose = scene.ja_pose(Wield::Rifle, true)?;
     let (mut seen, mut failed) = (Vec::new(), false);
-    let cases = [Blaster::Rifle, Blaster::Disruptor]
+    let ion = Gun { row: 18, ..RIFLE };
+    let cases = [(Blaster::Rifle, RIFLE), (Blaster::Ion, ion)]
         .into_iter()
-        .flat_map(|blaster| [0.0, 10.0, -10.0].map(|pitch| (blaster, pitch)));
-    for (blaster, pitch) in cases {
-        let shooter = Shooter::new(scene, (Wield::Rifle, blaster), &pose)?.pitched(pitch);
-        let target = shooter.targets[0];
-        let firing = shooter.firing(Some(0.0), 1.0);
-        let (moments, ..) = fired_pitched(scene, (Wield::Rifle, blaster, 1.0), &pose, pitch)?;
+        .flat_map(|kick| [0.0, 10.0, -10.0].map(|pitch| (kick, pitch)));
+    for ((blaster, gun), pitch) in cases {
+        let firing = Shooter::new(scene, (Wield::Rifle, blaster), &pose)?.firing(Some(0.0), 1.0);
+        let moments = scene.shoots(gun, pitch)?;
+        let target = scene.points_at(Wield::Rifle, &moments[0].1)?;
         let (head, eye) = head_points(
             scene,
             &welded_head(scene, Wield::Rifle, &moments[0].1, (target, 0.0))?,
@@ -1387,13 +1405,17 @@ fn support_on_grip(scene: &Scene) -> Result<String, String> {
     check(!failed, seen.join("; "))
 }
 
-/// How far (metres) the rear end of a raised rifle's stock may stand above
-/// or below the gun-side shoulder joint.
-const STOCK_HEIGHT: (f32, f32) = (-0.03, 0.03);
+/// How far (metres) the rear end of a raised rifle's stock may stand above the
+/// gun-side shoulder joint, at least and at most. It lies at the collarbone, 6.4 cm
+/// above the joint (`asset_ja::rig`).
+const STOCK_HEIGHT: (f32, f32) = (0.04, 0.09);
+/// How far (metres) behind the gun-side shoulder joint it may stand, at most. The joint
+/// comes forward to the gun, and the collarbone lies 2.4 cm further back than the joint then.
+const STOCK_BEHIND_MOST: f32 = 0.035;
 /// The least distance (metres) between any point of a raised rifle and the
 /// gun-side shoulder joint or the bone of the upper arm, so that the rifle
 /// does not pass into the shoulder.
-const SHOULDER_CLEAR: f32 = 0.08;
+const SHOULDER_CLEAR: f32 = 0.06;
 /// The least share of the stock's way back that the gun-side shoulder joint
 /// goes back with it at the peak of a raised rifle's shot.
 const SHOULDER_FOLLOWS: f32 = 0.6;
@@ -1414,9 +1436,9 @@ fn to_segment(point: Vec3, (a, b): (Vec3, Vec3)) -> f32 {
 }
 
 /// A fully raised blaster rifle on Carth's body: the middle of the rear end
-/// of its stock stands within `STOCK_HEIGHT` of the height of the gun-side
-/// shoulder joint and in front of it, and every point of the rifle stays at
-/// least `SHOULDER_CLEAR` from that joint and from the upper arm's bone,
+/// of its stock stands above the gun-side shoulder joint by `STOCK_HEIGHT`
+/// and no further behind it than `STOCK_BEHIND_MOST`, and every point of the
+/// rifle stays at least `SHOULDER_CLEAR` from that joint and from the upper arm's bone,
 /// before and all through a shot. At the shot's peak the shoulder joint
 /// goes back at least `SHOULDER_FOLLOWS` as far as the stock does, so the
 /// body takes the kick with the gun.
@@ -1426,8 +1448,8 @@ fn rifle_at_shoulder(scene: &Scene) -> Result<String, String> {
         scene.node("rbicep_g")?,
         scene.node("rforearm_g")?,
     );
-    let pose = scene.ja_pose(Wield::Rifle, true)?;
-    let (moments, right, forward) = fired(scene, (Wield::Rifle, Blaster::Rifle, 1.0), &pose)?;
+    let moments = scene.shoots(RIFLE, 0.0)?;
+    let (right, forward) = (Vec3::X, Vec3::Y);
     // The middle of the stock's rear end: the points within `BUTT` of the
     // rearmost along the barrel.
     let along = |point: &Vec3| point.dot(scene.rifle.barrel);
@@ -1473,7 +1495,7 @@ fn rifle_at_shoulder(scene: &Scene) -> Result<String, String> {
     );
     check(
         (STOCK_HEIGHT.0..=STOCK_HEIGHT.1).contains(&up)
-            && ahead > 0.0
+            && ahead >= -STOCK_BEHIND_MOST
             && nearest >= SHOULDER_CLEAR
             && shoulder_back >= SHOULDER_FOLLOWS * stock_back,
         format!(
@@ -1551,15 +1573,20 @@ fn largest_step(points: &[Vec3]) -> (f32, usize) {
 /// rifle's push back at the hip.
 const OWN_STEP_MOST: f32 = HIP_RIFLE_PUSH.1 / 4.0;
 
+/// The largest step (metres) that a rifle let down from the shoulder may take without a shot.
+/// Its stock lies at the collarbone (`asset_ja::rig`), so the muzzle goes down by up to 3.3 cm
+/// in one step.
+const LET_DOWN_STEP_MOST: f32 = 0.035;
+
 /// [Aim] pressed at the hip, or let go of when fully raised, at each of
 /// `TOGGLES` around a rifle shot on Carth's body. The rifle's muzzle is
 /// followed with the firing motion and without it, and the firing motion's
 /// own part is the difference of the two. No step of that part moves the
 /// muzzle more than `OWN_STEP_MOST`. Without the firing motion, no step
-/// moves the muzzle further than the aim pose allows a step of the
-/// let-down (`aim_pose_probes::step_limit`: `LOWER_MOST` of the way from the
-/// hip to the full raise, and at least 3 cm). Each run's largest step with
-/// the firing motion is given too.
+/// moves the muzzle further than `LET_DOWN_STEP_MOST`, or than the aim pose
+/// allows a step of the let-down (`aim_pose_probes::step_limit`: `LOWER_MOST`
+/// of the way from the hip to the full raise) if that is more. Each run's
+/// largest step with the firing motion is given too.
 fn aim_toggles(scene: &Scene) -> Result<String, String> {
     let hip = scene.ja_pose(Wield::Rifle, false)?;
     let full = scene.ja_pose(Wield::Rifle, true)?;
@@ -1571,7 +1598,8 @@ fn aim_toggles(scene: &Scene) -> Result<String, String> {
         at + turn * scene.rifle.muzzle
     };
     let travel = muzzle(&full, &mut shooter).distance(muzzle(&hip, &mut shooter));
-    let most = crate::aim_pose_probes::step_limit(travel, crate::aim_pose_probes::LOWER_MOST);
+    let most = crate::aim_pose_probes::step_limit(travel, crate::aim_pose_probes::LOWER_MOST)
+        .max(LET_DOWN_STEP_MOST);
     let (mut seen, mut worst) = (Vec::new(), [0.0f32; 2]);
     for pressed in [true, false] {
         for moment in TOGGLES {

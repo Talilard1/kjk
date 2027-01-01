@@ -34,7 +34,9 @@ pub fn probes() -> Checks {
 /// upper body, so his legs keep walking. His walk and run with the rifle
 /// held up (`walkrf`, `runrf`) are bound for a fight. The Discord report
 /// "hk47": HK-47 looked wrong shooting while he moved, his legs frozen in
-/// the standing shot and his rifle hanging as he ran.
+/// the standing shot and his rifle hanging as he ran. In the action modes his
+/// own moves hold the gun and shoot (`asset_ja::droid`), and these clips are
+/// for the Classic mode.
 fn moving_shot_keeps_legs() -> Result<String, String> {
     const HK: &str = "p_hk47";
     let Some(index) = crate::k1_index() else {
@@ -48,9 +50,10 @@ fn moving_shot_keeps_legs() -> Result<String, String> {
             .iter()
             .position(|n| n.name.eq_ignore_ascii_case(name))
     };
-    let (thigh, arm) = node("r_thigh")
-        .zip(node("r_upper_arm"))
-        .ok_or(format!("{HK}: no r_thigh or r_upper_arm"))?;
+    // His joints have a man's names (`asset_ja::droid::name_joints`).
+    let (thigh, arm) = node("rthigh_g")
+        .zip(node("rbicep_g"))
+        .ok_or(format!("{HK}: no thigh or no upper arm"))?;
     let rest = crate::cast::rest_of(&ir);
     let mut world = World::new();
     let nodes: Vec<Entity> = rest

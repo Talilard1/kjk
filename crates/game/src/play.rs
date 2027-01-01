@@ -1538,6 +1538,7 @@ fn load_ja(
             hands: [None, None],
             sabers: sabers.clone(),
             events: Arc::new(asset_ja::events::Events::default()),
+            acting: std::sync::OnceLock::new(),
         };
         let blade_textures = weapons::procedural_blade_textures();
         let mut fx_textures = BTreeMap::new();
@@ -1599,6 +1600,7 @@ fn load_ja(
         hands: ["*r_hand", "*l_hand"].map(|tag| asset_ja::bolt(glm, tag)),
         sabers: sabers.clone(),
         events: Arc::new(events),
+        acting: std::sync::OnceLock::new(),
     };
     // Unified procedural saber blade, core, and swing-trail textures so JA
     // and JA-free sessions render the exact same artifact-free lightsabers.
@@ -1846,6 +1848,7 @@ pub(crate) fn dress(
     }
     // What the engine plays on a player (`acting::clips`: a mine's disarm).
     let acted = viewer::scripted_clips(cache, resolver, false, &body)?;
+    let droid = viewer::droid_build(cache, resolver, &body);
     let loose = crate::loose_parts::worn((cache, made), resolver, (&body, Some(head_name)))?;
     let envmap = Some(viewer::WornEnvMap(wear.envmap.resolve(area_envmap)));
     let mut models = vec![Placed {
@@ -1872,6 +1875,7 @@ pub(crate) fn dress(
         gait: crate::gait::GaitClips {
             clips,
             strides: wear.strides,
+            droid,
         },
         acted,
         loose,

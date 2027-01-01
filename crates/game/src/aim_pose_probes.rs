@@ -119,6 +119,7 @@ impl Ja {
             hands: ["*r_hand", "*l_hand"].map(|tag| asset_ja::bolt(&glm, tag)),
             sabers: crate::weapons::Sabers::load(&files)?,
             events: Arc::new(asset_ja::events::Events::default()),
+            acting: std::sync::OnceLock::new(),
         };
         let mut world = sim::SimWorld::new(sim::WorldConfig::one_seat(), sim::Level::arena())
             .map_err(|error| error.to_string())?;

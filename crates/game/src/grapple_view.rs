@@ -159,12 +159,7 @@ pub fn touches(
 pub fn in_model(touches: &[(Side, Vec3, f32)], to_model: Quat, soles: Vec3) -> Vec<Touch> {
     touches
         .iter()
-        .map(|&(side, target, weight)| Touch {
-            side,
-            target: to_model * (target - soles),
-            weight,
-            window: None,
-        })
+        .map(|&(side, target, weight)| Touch::at(side, to_model * (target - soles), weight))
         .collect()
 }
 
