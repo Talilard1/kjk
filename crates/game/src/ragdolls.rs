@@ -906,9 +906,7 @@ pub struct Dying {
 #[derive(Default)]
 pub(crate) struct RiseScratch {
     fallen: Vec<Option<Frame>>,
-    locals: Vec<Frame>,
-    posed: Vec<Frame>,
-    mixed: Vec<Frame>,
+    laid: Vec<Frame>,
 }
 
 /// Every ragdoll of a world.
@@ -1923,21 +1921,22 @@ enum StrikeCut {
 
 /// Draws a living body getting up from its fall, `share` of the way from
 /// where its fall left it (at 0) to the pose its own animation gave it this
-/// frame (at 1, its nodes' transforms as posed, `rise`). Both poses are
-/// taken in the body's model space as its root now stands, so the body also
-/// moves from where its fall lay to where it stands. Each node the fall
-/// placed (a part or a rider) has its place and turn there mixed, eased in
-/// and out, and its local transform written from the mix.
+/// frame (at 1, its nodes' transforms as posed, `rise`). The body's root now
+/// stands where the character stands, so the pelvis also moves from where the
+/// fall lay to there. Every node that the fall placed (a part or a rider) turns
+/// and moves from how it hung from its parent in the fall to how it hangs in
+/// the pose, eased in and out.
 ///
-/// Every other node keeps its local transform as posed and is carried by
-/// the node above it. A mix of two places in model space is not where a
-/// node hangs from a mix of its parent's, so writing every node from such
-/// a mix would bring each node nearer its parent than it hangs. A node no
-/// clip puts back each frame (`cast::held_nodes`) would keep that, and be
-/// mixed again from it on the next frame. Sith armour's `necklwr_g` is such
-/// a node and carries the helmet, which would sink into the chest as the
-/// soldier got up. The nodes the fall placed are put back at rest before
-/// each frame's pose for the same reason (`cast::at_rest`).
+/// A mix of two places in the body's model space would not do. Two nodes that
+/// both go straight come closer together on the way when the body turns
+/// meanwhile, so the head would sink into the neck and the limbs would shorten
+/// for a moment of every get-up. A node that turns about its parent keeps its
+/// distance.
+///
+/// Every other node keeps its local transform as posed and is carried by the
+/// node above it. The nodes the fall placed are put back at rest before each
+/// frame's pose (`cast::at_rest`), because a node no clip puts back each frame
+/// (`cast::held_nodes`) would otherwise be mixed again from the last mix.
 pub(crate) fn ease_up(
     rise: &Rise,
     share: f32,
@@ -1967,47 +1966,25 @@ pub(crate) fn ease_up(
             *slot = Some(to_model.then(place).then(rider.on_part));
         }
     }
-    scratch.locals.clear();
-    scratch.posed.clear();
-    scratch.mixed.clear();
-    for (index, &(parent, translation, rotation)) in rest.iter().enumerate() {
-        let rest_local = Frame::new(translation, rotation);
-        let local = nodes
-            .get(index)
-            .and_then(|&entity| transforms.get(entity).ok())
-            .map_or(rest_local, |t| Frame::new(t.translation, t.rotation));
-        let above = parent
-            .and_then(|parent| scratch.posed.get(parent).copied())
-            .unwrap_or(Frame::IDENTITY);
-        scratch.locals.push(local);
-        scratch.posed.push(above.then(local));
-    }
+    scratch.laid.clear();
     let w = share * share * (3.0 - 2.0 * share);
-    // Parents first: each node's place in model space as the rise draws it,
-    // writing back local transforms for the nodes the fall placed.
-    for (index, &(parent, _, _)) in rest.iter().enumerate() {
+    // Parents first: `laid` is each node's place in model space as the fall
+    // left it, a node that the fall did not place hanging as it is posed.
+    for (index, &(parent, translation, rotation)) in rest.iter().enumerate() {
+        let mut node = (nodes.get(index)).and_then(|&entity| transforms.get_mut(entity).ok());
+        let posed = (node.as_ref()).map_or(Frame::new(translation, rotation), |t| {
+            Frame::new(t.translation, t.rotation)
+        });
         let above = parent
-            .and_then(|parent| scratch.mixed.get(parent).copied())
+            .and_then(|parent| scratch.laid.get(parent).copied())
             .unwrap_or(Frame::IDENTITY);
-        let here = match scratch.fallen.get(index).copied().flatten() {
-            Some(from) => {
-                let to = scratch.posed[index];
-                let here = Frame::new(
-                    from.translation.lerp(to.translation, w),
-                    from.rotation.slerp(to.rotation, w).normalize(),
-                );
-                let local = above.inverse().then(here);
-                if let Some(&entity) = nodes.get(index)
-                    && let Ok(mut t) = transforms.get_mut(entity)
-                {
-                    t.translation = local.translation;
-                    t.rotation = local.rotation;
-                }
-                here
-            }
-            None => above.then(scratch.locals[index]),
-        };
-        scratch.mixed.push(here);
+        let fallen = scratch.fallen.get(index).copied().flatten();
+        scratch.laid.push(fallen.unwrap_or(above.then(posed)));
+        if let (Some(fallen), Some(t)) = (fallen, node.as_mut()) {
+            let hung = above.inverse().then(fallen);
+            t.translation = hung.translation.lerp(posed.translation, w);
+            t.rotation = hung.rotation.slerp(posed.rotation, w).normalize();
+        }
     }
 }
 

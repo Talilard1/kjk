@@ -185,6 +185,10 @@ deterministic and costs the sim nothing. Rapier, 120 steps a second.
   bodies leave the world and it is posed as the living are. The sim raises
   only the downed (`EffectResurrection`, `FALLING.md`), who never fall as
   ragdolls, so none does yet.
+- A thrown body that gets up eases from where it lay into its get-up
+  (`ragdolls::ease_up`). Every node that the fall placed turns from how it
+  hung from its parent in the fall to how it hangs in the get-up, so the head
+  keeps its distance from the neck all the way.
 - Drawn: each part's node turned as its body is (placed too where it does
   not hang below its ragdoll parent: KOTOR's thighs); other nodes keep the
   animation's turn. Dumps: `characters.ragdolls`, `ragdoll_ms`, `falls`.
