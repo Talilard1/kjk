@@ -286,6 +286,8 @@ const GROUPS: &[Group] = &[
     ("classic force", ::sim_probes::force_probes::classic::probes),
     ("classic force scripts", crate::classic_force_probes::probes),
     ("knocked down clips", kjk_game::gait_probes::fall_probes),
+    ("first person weight", kjk_game::fp_weight::probes),
+    ("gait lean", kjk_game::gait_lean::probes),
     ("force fixes", ::sim_probes::force_probes::fixes::probes),
     ("power shapes", ::sim_probes::force_probes::shapes::probes),
     ("force crush", ::sim_probes::crush_probes::probes),

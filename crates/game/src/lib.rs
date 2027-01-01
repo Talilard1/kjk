@@ -104,6 +104,7 @@ pub mod fp_hands;
 #[cfg(feature = "probes")]
 pub mod fp_pose_probes;
 pub mod fp_tune;
+pub mod fp_weight;
 pub mod frame_gen;
 mod frames_in_flight;
 mod fsr_pass;
@@ -111,6 +112,7 @@ mod fsr_pass;
 pub use fsr_pass::release_probes as fsr_release_probes;
 pub mod fx_model;
 mod gait;
+pub mod gait_lean;
 #[cfg(feature = "probes")]
 pub mod gait_probes;
 pub mod going_view;

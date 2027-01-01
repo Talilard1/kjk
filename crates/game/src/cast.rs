@@ -1528,6 +1528,10 @@ pub struct Figure {
     head_at: Option<Vec3>,
     /// Its body is a woman's.
     woman: bool,
+    /// The weight of its guns before its own eyes (`fp_weight`).
+    weight: crate::fp_weight::Weight,
+    /// How it leans as it walks and runs out of a fight (`gait_lean`).
+    gait_lean: crate::gait_lean::GaitLean,
     /// How far its left hand is held out before its own eyes for a throw (0
     /// to 1, `grenade_off_hand`).
     throw_out: f32,
@@ -1987,6 +1991,8 @@ impl Figure {
             pointed: 0.0,
             head_at: None,
             woman: false,
+            weight: crate::fp_weight::Weight::default(),
+            gait_lean: crate::gait_lean::GaitLean::default(),
             throw_out: 0.0,
             leapt_ms: None,
             grip: crate::fp_hands::Grip::default(),
@@ -8535,7 +8541,16 @@ fn gun_aim(
                 };
                 let pivot = hold - barrel * back;
                 let [lift, swing] = figure.carry.turn();
-                let swing = swing + push.side_deg * mirrored;
+                // The gun answers late to what the body does
+                // (`fp_weight`). Both guns of a pair go the same way.
+                let borne = figure
+                    .weight
+                    .borne((ready, figure.carry.run, up), figure.carry.steps());
+                let [ahead, across, down] = borne.by;
+                let by = forward * ahead + right * across - view_up * down;
+                let (hold, target, pivot) = (hold + by, target + by, pivot + by);
+                let lift = lift + borne.turn[0];
+                let swing = swing + borne.turn[1] + push.side_deg * mirrored;
                 let turn = Quat::from_axis_angle(view_up, swing.to_radians())
                     * Quat::from_axis_angle(right, lift.to_radians());
                 let hold = pivot + turn * (hold - pivot);
@@ -8567,7 +8582,8 @@ fn gun_aim(
                     - crate::fp_hands::SETTLE_ROLL_DEG * settle
                     + push.roll_deg
                     + grip_roll)
-                    * mirrored;
+                    * mirrored
+                    + borne.roll_deg;
                 // The gun's up is the view's up, turned with the camera
                 // (`turned`), and rolled about the barrel. Looking level
                 // that is the world's up. A gun that points steeply up or
@@ -9195,6 +9211,23 @@ fn drawn_at(
         world *= transforms.get(*nodes.get(index)?).ok()?.to_matrix();
     }
     Some(world.w_axis.truncate())
+}
+
+/// Leans a body's trunk as it goes (`gait_lean`). `to_model` turns game space
+/// into the model's.
+fn lean_trunk(
+    (nodes, rig): (&[Entity], &BodyRig),
+    leant: Quat,
+    to_model: Quat,
+    transforms: &mut impl Transforms,
+) {
+    if leant == Quat::IDENTITY {
+        return;
+    }
+    if let Some(node) = rig.leans_node {
+        let turn = to_model * leant * to_model.inverse();
+        turn_in_model(transforms, (nodes, &rig.rest), node, turn);
+    }
 }
 
 /// Turns `node` by `turn` in the model's space, its ancestors (`rest`'s
@@ -10839,6 +10872,13 @@ fn place<T: Transforms>(
             } else {
                 0.0
             };
+            // On KOTOR's own walk and run its trunk leans into its starts, its
+            // turns and its stops (`gait_lean`).
+            let leant = figure.gait_lean.step(
+                Vec2::new(x, y) * UNIT,
+                facing.is_some() && eye.is_none() && at.alive && !odyssey_native && !world_held,
+                ms,
+            );
             edit(transforms, body.root, |t| {
                 *t = Transform::from_translation(soles)
                     .with_rotation(Quat::from_rotation_z(yaw - quarter));
@@ -10954,6 +10994,18 @@ fn place<T: Transforms>(
             figure
                 .block_stride
                 .step(velocity.length(), at.state.ground.is_some(), ms);
+            // Before its own eyes a gun answers late to what the body does
+            // (`fp_weight`).
+            if eye.is_some() {
+                figure.weight.step(
+                    crate::fp_weight::Moves {
+                        velocity: Vec3::from_array(at.state.velocity) * UNIT,
+                        grounded: at.state.ground.is_some(),
+                        yaw: at.view[1],
+                    },
+                    ms,
+                );
+            }
             let sway = (figure.block > 1e-3).then(|| {
                 (
                     (figure.block_moved, figure.block_stride.bob()),
@@ -11276,6 +11328,7 @@ fn place<T: Transforms>(
                         .chain(punched.into_iter().flatten()),
                     transforms,
                 );
+                lean_trunk((&body.nodes, rig), leant, to_model, transforms);
                 // Its clips have its arms, and its hands close round its guns there too.
                 figure.gun_hands.close_on(&body.nodes, transforms);
                 (figure.gun_hands).seat_on((&body.nodes, &rig.rest), plain.hooks, transforms);
@@ -11466,6 +11519,7 @@ fn place<T: Transforms>(
                     .chain(punched.into_iter().flatten()),
                 transforms,
             );
+            lean_trunk((&body.nodes, rig), leant, to_model, transforms);
             // The hands close round the guns in them (`gun_hands`). Before the eyes,
             // a hand of which that is not known closes as KOTOR's own ready stances
             // close it (`hold_guns`). That is only for gun aims (`&aims[..gun_aims]`),

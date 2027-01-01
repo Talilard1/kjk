@@ -1267,6 +1267,12 @@ impl Carry {
         ]
     }
 
+    /// Where the legs stand in their walk or run (radians, a whole turn for
+    /// two steps), in time with which the gun moves.
+    pub(crate) fn steps(&self) -> f32 {
+        self.stride
+    }
+
     /// How far a gun follows the view instead of the carry frame (0 to 1):
     /// all the way for a ready gun, which aims where the view looks, and not
     /// at all for a gun at ease, which is carried across the chest. It mixes

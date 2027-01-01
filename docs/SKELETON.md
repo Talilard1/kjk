@@ -276,6 +276,9 @@ serve idles, dialogue and cutscenes; the weapon is hidden out of combat.
   showing rather than popping to weight 1. Standing plays at its own pace; walking
   and running by distance, a cycle per stride (`appearance.2da`'s
   `walkdist`, `rundist`), so the feet keep to the floor.
+- The trunk leans into the body's starts, its turns and its stops on these
+  clips (`game::gait_lean`). The hips and the legs stay as the clips have
+  them. Classic mode does not lean, and neither does a body looked through.
 - The view only: the sim's skeleton (JA's) still decides what a blade
   cuts. `dump`'s `characters.roster[].clip.gait` gives each clip's weight.
 

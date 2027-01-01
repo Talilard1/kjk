@@ -1950,6 +1950,12 @@ fingers fit round it, and its muzzle stays where the hold has it. A hand that
 cannot be closed so takes the fingers of KOTOR's own ready stance before the
 eyes (`cast::hold_guns`).
 
+**A gun before the own eyes** answers late to what the body does
+(`game::fp_weight`): it lags a little behind a step, a stop and a turn, and
+sinks as the body jumps and lands. When the body rolls, flips or jumps out of
+a flip, the eye stays on the drawn head and the gun goes with the body
+(`first_person::turned`).
+
 ```bash
 kjk play --stage end_m01aa --arrive wp_end_weld01_02 --hostile end_sith2 \
   --hostile end_sith3 --ally end_trask --moves '200ms yaw 186; 12s attack yaw 186'
