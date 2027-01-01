@@ -31,7 +31,7 @@ pub use anim::{
 };
 use anim::{Animator, Parts, play_flags};
 pub(crate) use anim::{is_knockdown, roll_playing};
-pub use sim_world::motion::{Arms, Other, gun_ready, gun_shot, shrugs_off_pain, tumbles};
+pub use sim_world::motion::{Arms, Other, gun_ready, gun_shot, rolls_up, shrugs_off_pain, tumbles};
 
 pub use collision::UNIT;
 pub use collision::player::{

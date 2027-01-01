@@ -108,6 +108,13 @@ impl SaberRules {
         self.duel()
     }
 
+    /// Whether a player on the floor who presses jump rolls back to the feet,
+    /// as with the back key. Jedi Academy's jump gets up with the Force.
+    #[inline]
+    pub fn jump_rolls_up(self) -> bool {
+        self.duel()
+    }
+
     /// Whether a bolt meets a blade by the Jedi Defense feat and its arc
     /// (`docs/SABER-RULES.md` section 7).
     #[inline]

@@ -4,7 +4,7 @@
 
 Every number the game's own rules use, and what it does. The game reads these very values: change one in `data/rules/`, build, and the game plays by it. The numbers a game's data holds (a weapon's dice, a power's cost, a feat's row) are the game install's own; `kjk rules` lists them as the game reads them, beside these.
 
-Edition `c97b72517c39542e`.
+Edition `98a97d2dfd37f4b7`.
 
 ## Contents
 
@@ -5826,7 +5826,9 @@ Each rank pushes at 6.5 meters per second, losing 0.7
 m/s per meter of distance (minimum 0.41 meters per second). A target
 that knows Force Push and stands on the ground with a free hand pushes back
 and resists any throw of its own rank or lower (moving targets count as one
-rank lower). Already knocked-down targets are not thrown. You can break free
+rank lower). Already knocked-down targets are not thrown. A target that is
+rolling back to its feet, and makes its save or resists the whole throw,
+finishes the roll without being moved. You can break free
 from an enemy's grip by pushing them with a Force Push of the grip's rank or
 higher.
 
@@ -13685,7 +13687,7 @@ A character who runs while holding down the block button, without also pressing 
 
 <a id="duel-meters-tired"></a>**Tired** = **20 points** · `duel.meters.tired`
 
-A character with 20 Stamina or less is tired. A tired character cannot parry a blow and cannot block a lunge or a spin attack. A plain swing against a tired character is still stopped. It knocks them aside and takes 4 Stamina from them. A tired player who has been knocked down cannot use the Force get-up or the acrobatic get-up. A tired player can still roll away from the ground. An NPC never parries body hits during a swing, its windup, its follow-through return, a chain transition, a bounce or a knockaway. A tired character also swings more slowly. A character with no Stamina can still block, but it costs them dearly. See Stamina After an Empty Block.
+A character with 20 Stamina or less is tired. A tired character cannot parry a blow and cannot block a lunge or a spin attack. A plain swing against a tired character is still stopped. It knocks them aside and takes 4 Stamina from them. A player who has been knocked down rolls back to their feet with a movement key, in the direction of that key, or with the jump key, which rolls them backward. A tired player can do this too, but a tired player cannot use the Force get-up or the acrobatic get-up. An NPC never parries body hits during a swing, its windup, its follow-through return, a chain transition, a bounce or a knockaway. A tired character also swings more slowly. A character with no Stamina can still block, but it costs them dearly. See Stamina After an Empty Block.
 
 <sub>Source: the owner's call of 13 November 2026, docs/superpowers/specs/2026-11-13-advanced-saber-mode-design.md section 3. Code: `sim::combat::saber::duel::exchange::tired`.</sub>
 

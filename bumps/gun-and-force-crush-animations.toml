@@ -1,0 +1,3 @@
+# The sim's hash moves on purpose: two cases of getting up from the floor
+# work differently.
+sim = "under the Advanced rules a player's jump on the floor rolls back to the feet; one that rolls back to its feet and saves against a push or pull, or stops it, goes on with the roll"

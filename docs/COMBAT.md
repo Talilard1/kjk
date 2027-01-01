@@ -637,7 +637,10 @@ Pull throws a target, the target rolls against its Force Resistance and
 then makes a Reflex save against the caster's power DC, on the authority.
 A target that resists is not thrown, not knocked down, and is left out of
 the impact script. A target that saves is thrown at
-`force.push.saved_strength` times the speed and is not knocked down. The
+`force.push.saved_strength` times the speed and is not knocked down. One
+that rolls back to its feet after a knockdown (`motion::rolls_up`), and
+saves or stops the whole throw with its own push, goes on with the roll:
+it is not moved and holds out no hand. The
 impact script's own `ResistForce`, `ReflexSave` and
 `GetReflexAdjustedDamage` on a target the throw rolled for answer with the
 throw's rolls (`script::Cast::rolled`, Q-0734), so no target rolls twice.
@@ -1273,7 +1276,8 @@ away the blade goes back to a single style.
   the body lies, crouched and still; once up a side, forward or back key
   rolls up, jump gets up with the Force (from jump level 2 the acrobatic
   get-up), and after 4 s it gets up by itself; the weapon rises 250 ms
-  after.
+  after. Under the Advanced rules a player's jump with no way held rolls
+  back instead, as the back key does (`SaberRules::jump_rolls_up`).
 - JA's synced rolls (the chain limits, a bounce's new quadrant) are a
   hash of the tick and the character. A creature that flinches drops to
   the fast style (a pair or a staff keeps its own).

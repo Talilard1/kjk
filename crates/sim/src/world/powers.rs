@@ -1880,8 +1880,17 @@ impl Cast<'_, '_> {
             if effective == 0 {
                 continue;
             }
+            // One that rolls back to its feet, and saves or stops the whole
+            // throw, goes on with the roll: nothing moves it, and its hands
+            // show nothing of it.
+            let rising = motion::rolls_up(&self.bodies[them]);
+            let raised = self.fighters[them].force.hand;
             let share = self.countered(them, power, effective, gesture, hand);
             self.break_grip(at, them, effective);
+            if rising && (saved || share <= 0.0) {
+                self.fighters[them].force.hand = raised;
+                continue;
+            }
             if !saved {
                 self.knock(at, them, power, effective);
                 if !pull && level == 2 && share > 0.0 && !scripted {

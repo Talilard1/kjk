@@ -1966,19 +1966,25 @@ const DOWN_KEYS: [(&str, Option<u8>, &str, bool, bool); 4] = [
         false,
     ),
     (
-        "tired_player_has_no_force_getup",
+        "tired_player_rolls_back_up_on_jump",
         Some(5),
         "u1=1",
-        false,
+        true,
         false,
     ),
-    ("fresh_player_has_force_getup", None, "u1=1", false, true),
+    (
+        "fresh_player_rolls_back_up_on_jump",
+        None,
+        "u1=1",
+        true,
+        false,
+    ),
 ];
 
 /// Seat 0 kicks seat 1 down under the Advanced rules, with seat 1's
 /// Stamina set to `points`. While seat 1 lies, it presses `keys`. Whether it
-/// rolls away and whether it gets up with the Force or acrobatically. A
-/// tired player can roll away but cannot use the Force get-up.
+/// rolls away and whether it gets up with the Force or acrobatically. Jump
+/// with no way held rolls back, whether the player is tired or not.
 fn gets_up(points: Option<u8>, keys: &str, roll: bool, force: bool) -> Result<String, String> {
     use crate::combat::saber::Getup;
     use crate::motion::Anim;
@@ -2002,6 +2008,50 @@ fn gets_up(points: Option<u8>, keys: &str, roll: bool, force: bool) -> Result<St
         format!(
             "advanced: seat 1 with Stamina {points:?} kicked down ({down}) and holding {keys}: \
              rolled {rolled}, got up with the Force {forced}"
+        ),
+    )
+}
+
+/// A player on the floor rolls back to the feet, and a creature casts Force Push at it in the
+/// middle of the roll. One that knows a higher rank of the power resists all of the push: the
+/// roll plays to its end, and nothing moves it or raises its hand. One that does not know the
+/// power is thrown.
+fn rolls_through_a_push() -> Result<String, String> {
+    use crate::combat::force::Gesture;
+    use crate::combat::spells::{FORCE_POWER_FORCE_PUSH, FORCE_POWER_FORCE_WAVE};
+    // How many ticks the player rolls on before the push and after it, how far it is moved,
+    // and whether it raises its hand.
+    let run = |knows: &str| -> Result<_, String> {
+        let ticks = play(&format!(
+            "scenario probe\nrules advanced\nseed 7\n\
+             fighter 0 medium x=0 fp=100 hp=400{knows}\n\
+             creature medium x=150 yaw=180 fp=100 hp=400 powers={FORCE_POWER_FORCE_PUSH}\n\
+             begin\ntick 61\nforce 0 knockdown=700\ntick 30 u0=1\n\
+             talent c0 {FORCE_POWER_FORCE_PUSH}\ntick 200 u0=1\n"
+        ))?;
+        let pushed = (ticks.iter().filter_map(creature))
+            .position(|f| matches!(f.force.hand, Some((Gesture::Push, _))))
+            .ok_or("the creature never pushed")?;
+        let bodies: Vec<_> = (ticks.iter())
+            .filter_map(|t| t.own(Seat(0))?.player)
+            .collect();
+        let rolls = |on: &[crate::motion::MotionState]| {
+            on.iter().filter(|ps| crate::motion::rolls_up(ps)).count()
+        };
+        let (before, after) = bodies.split_at(pushed);
+        let (from, to) = bodies.first().zip(bodies.last()).ok_or("no player")?;
+        let moved = crate::math::length(crate::math::sub(to.origin, from.origin));
+        let raised = fighters(&ticks, 0).iter().any(|f| f.force.hand.is_some());
+        Ok((rolls(before), rolls(after), moved, raised))
+    };
+    let resists = run(&format!(" powers={FORCE_POWER_FORCE_WAVE}"))?;
+    let thrown = run("")?;
+    check(
+        matches!(resists, (30.., 30.., moved, false) if moved < 1.0)
+            && matches!(thrown, (30.., 0, moved, _) if moved > 30.0),
+        format!(
+            "ticks of the roll before and after the push, units moved and hand raised: {resists:?} \
+             for one who resists, {thrown:?} for one who cannot"
         ),
     )
 }
@@ -2452,6 +2502,10 @@ pub fn probes() -> Checks {
         DOWN_KEYS
             .map(|(name, points, keys, roll, force)| (name, gets_up(points, keys, roll, force))),
     )
+    .chain([(
+        "roll_back_to_the_feet_goes_on_through_a_push",
+        rolls_through_a_push(),
+    )])
     .collect()
 }
 

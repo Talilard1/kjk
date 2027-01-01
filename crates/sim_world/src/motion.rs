@@ -712,8 +712,13 @@ impl MotionStepCtx<'_> {
             saber.hand_until = now + knockdown.force_getup_ms;
             ps.velocity[2] = knockdown.getup_lift;
         };
-        if (keys.forward != 0) != (keys.right != 0) {
+        // Under the Advanced rules a player who presses jump with no way held
+        // gets up as with the back key, and not with the Force.
+        let springs = arms.rules.jump_rolls_up() && arms.keyed && keys.up > 0;
+        let sets_off = (keys.forward != 0) != (keys.right != 0);
+        if sets_off || springs {
             let roll = match (keys.forward, keys.right) {
+                _ if !sets_off => Anim::BOTH_GETUP_BROLL_B,
                 (f, _) if f > 0 => Anim::BOTH_GETUP_BROLL_F,
                 (f, _) if f < 0 => Anim::BOTH_GETUP_BROLL_B,
                 (_, r) if r > 0 => Anim::BOTH_GETUP_BROLL_R,
@@ -838,11 +843,22 @@ pub fn shrugs_off_pain(ps: &MotionState) -> bool {
             ))
 }
 
-/// Returns true when the body is rolling, flipping, or cartwheeling.
+/// Returns true when the body is rolling, flipping, or cartwheeling, a roll
+/// back to its feet included.
 #[inline]
 pub fn tumbles(ps: &MotionState) -> bool {
     let legs = ps.legs.anim;
-    anim::roll_playing(ps, legs) || anim::is_flip(legs) || anim::is_cartwheel(legs)
+    anim::roll_playing(ps, legs) || anim::is_flip(legs) || anim::is_cartwheel(legs) || rolls_up(ps)
+}
+
+/// Returns true when the body rolls back to its feet after a knockdown.
+#[inline]
+pub fn rolls_up(ps: &MotionState) -> bool {
+    use Anim::*;
+    matches!(
+        ps.legs.anim,
+        BOTH_GETUP_BROLL_B | BOTH_GETUP_BROLL_F | BOTH_GETUP_BROLL_L | BOTH_GETUP_BROLL_R
+    ) && ps.legs.timer > 0
 }
 
 /// Returns true when walking or standing overrides the current legs animation.

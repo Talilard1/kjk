@@ -282,7 +282,9 @@ Each rank pushes at {force.push.strength:m}, losing {force.push.falloff:bare}
 m/s per meter of distance (minimum {force.push.least_shove:m}). A target
 that knows Force Push and stands on the ground with a free hand pushes back
 and resists any throw of its own rank or lower (moving targets count as one
-rank lower). Already knocked-down targets are not thrown. You can break free
+rank lower). Already knocked-down targets are not thrown. A target that is
+rolling back to its feet, and makes its save or resists the whole throw,
+finishes the roll without being moved. You can break free
 from an enemy's grip by pushing them with a Force Push of the grip's rank or
 higher.
 """
