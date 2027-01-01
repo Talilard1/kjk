@@ -4,7 +4,7 @@
 
 Every number the game's own rules use, and what it does. The game reads these very values: change one in `data/rules/`, build, and the game plays by it. The numbers a game's data holds (a weapon's dice, a power's cost, a feat's row) are the game install's own; `kjk rules` lists them as the game reads them, beside these.
 
-Edition `98a97d2dfd37f4b7`.
+Edition `5ec5fa637e72647c`.
 
 ## Contents
 
@@ -145,6 +145,7 @@ Edition `98a97d2dfd37f4b7`.
   - [Shock, Force Lightning and Force Storm](#force-lightning)
   - [Drain Life, Death Field and Drain Force](#force-drain)
   - [Wound, Choke, Kill and Force Crush](#force-grip)
+  - [Force Crush](#force-crush)
   - [Burst of Speed, Knight Speed and Master Speed](#force-speed)
   - [Force Aura, Force Shield and Force Armor](#force-protect)
   - [Force Resistance and Force Immunity](#force-absorb)
@@ -6109,7 +6110,9 @@ of sight (and at ranks 1–2, if they leave your front arc). It also ends if
 the target's Force Resistance cancels it. When the power's script runs, the
 grip lasts until the script deals its last damage; letting go early cancels
 the remaining damage. The Jedi then pays the power's Force points once, when
-the grip takes hold, and nothing more while the grip lasts.
+the grip takes hold, and nothing more while the grip lasts. Force Crush is a
+rank 3 grip only for a character that no player controls. A player casts it
+with one press.
 
 <a id="force-grip-range"></a>**Grip Range** = **10 meters** (`394 units`) · `force.grip.range`
 
@@ -6241,6 +6244,54 @@ seized **×0.2** · seized under a speed power **×0.8**
 A gripped target moves at 0.2× speed (0.8× under a speed power).
 
 <sub>Source: JA. Code: `sim::world::powers::Cast::upkeep`.</sub>
+
+### <a id="force-crush"></a>Force Crush
+
+Press the key once to lift one living enemy into the air, crush the enemy and
+throw the enemy to the ground. The enemy can be up to 15 meters
+away and cannot act until it gets up again. Droids are not affected.
+
+Only a character that a player controls casts the power so. KOTOR 2's own
+impact script of Force Crush decides the damage, the saving throw and whether
+the enemy resists the Force. The Jedi does not hold or carry the enemy. The
+power does not affect an enemy that is still in the air or on the ground from
+another power or a knockdown, and a cast that finds nobody costs nothing.
+
+<a id="force-crush-range"></a>**Crush Range** = **15 meters** (`590 units`) · `force.crush.range`
+
+The power reaches an enemy up to 15 meters away in line of sight.
+
+<sub>Source: ours (KOTOR's medium range in ranges.2da). Code: `sim::world::powers::Cast::cast_crush`.</sub>
+
+<a id="force-crush-longer-ms"></a>**Longer Cast** = **0.65 seconds** (`650 ms`) · `force.crush.longer_ms`
+
+The cast lasts 0.65 seconds longer than in KOTOR 2. The enemy rises and resists for longer, and the damage comes later by as much.
+
+<sub>Source: ours. Code: `sim::script::engine::crush_longer`.</sub>
+
+<a id="force-crush-slam-ms"></a>**Slam** = **2.3 seconds** (`2290 ms`) · `force.crush.slam_ms`
+
+The enemy is slammed to the ground 2.3 seconds after the cast begins.
+
+<sub>Source: KOTOR 2's impact script does its damage 1.64 s after the cast, and a player's cast is 0.65 s longer. Code: `sim::world::powers::Cast::drop_crushed`.</sub>
+
+<a id="force-crush-down-ms"></a>**Crush Knockdown** = **0.7 seconds** (`700 ms`) · `force.crush.down_ms`
+
+An enemy that lives stays down for 0.7 seconds after the slam.
+
+<sub>Source: ours (the same as after a rank 3 throw). Code: `sim::world::powers::Cast::drop_crushed`.</sub>
+
+<a id="force-crush-casting-scale"></a>**Crushing Speed** = **×0.4** · `force.crush.casting_scale`
+
+The Jedi moves at 0.4× normal speed during the cast.
+
+<sub>Source: ours (the same as while gripping). Code: `sim::world::powers::Cast::upkeep`.</sub>
+
+<a id="force-crush-cooldown-ms"></a>**Crush Delay** = **3 seconds** (`3000 ms`) · `force.crush.cooldown_ms`
+
+After the cast ends, the Jedi must wait 3 seconds before the next one.
+
+<sub>Source: ours (the same as after a grip). Code: `sim::world::powers::Cast::cast_crush`.</sub>
 
 ### <a id="force-speed"></a>Burst of Speed, Knight Speed and Master Speed
 

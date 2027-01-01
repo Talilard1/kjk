@@ -1032,6 +1032,31 @@ pub(super) fn maybe(id: Option<ObjectId>) -> Value {
 pub(super) fn declared(module: &ModuleData, name: &str, kind: Global) -> bool {
     module.globals.is_empty() || module.globals.get(&key(name)) == Some(&kind)
 }
+
+/// From when on in the script of Force Crush everything is near the end of the crush (ms after
+/// the cast). It does its damage at 1.64 s, and lets the enemy drop at 2 s.
+const LATE_IN_CRUSH_MS: u64 = 1000;
+
+/// How much longer than KOTOR 2's the Force Crush is that a script casts by `spell` (ms). The
+/// one of a player in real-time combat is (`force.crush.longer_ms`), so that the enemy rises
+/// and resists for longer. The script holds the enemy for as much longer, and what it does
+/// near the end of its crush comes as much later (`LATE_IN_CRUSH_MS`). It is 0 for every other
+/// cast.
+fn crush_longer(spell: Option<&super::Cast>, view: &View, book: &rules::RuleBook) -> u64 {
+    let crush = spell.filter(|cast| {
+        crate::combat::force::one_press(cast.row) && cast.delivery == CastDelivery::RealTime
+    });
+    let caster = crush.and_then(|cast| view.thing(cast.caster));
+    let played = caster.is_some_and(|thing| {
+        (thing.character.as_ref()).is_some_and(|character| character.driver.is_some())
+    });
+    if played {
+        book.force.crush.longer_ms
+    } else {
+        0
+    }
+}
+
 impl Engine<'_> {
     /// The row `target` answers `caller`'s `CutsceneAttack` of `row` with,
     /// as the script's result (`answer`) says (`combat::rounds::Table::
@@ -1408,7 +1433,13 @@ impl Engine<'_> {
         } else if duration == named("DURATION_TYPE_PERMANENT", 2) {
             Some(u64::MAX)
         } else {
-            Some(self.view.now_ms + u64::from(seconds_ms(seconds)))
+            let crushes = |leaf: &Effect| matches!(leaf, Effect::State { state, .. } if *state == state::CRUSH);
+            let longer = if effect.leaves().iter().any(|leaf| crushes(leaf)) {
+                crush_longer(self.spell, self.view, self.book)
+            } else {
+                0
+            };
+            Some(self.view.now_ms + u64::from(seconds_ms(seconds)) + longer)
         };
         // A power's impact that lands more than a visual on someone: it
         // worked (`GetWasForcePowerSuccessful`; a target that resisted or
@@ -5310,7 +5341,12 @@ impl Engine<'_> {
             GetLoadFromSaveGame => Value::Int(i32::from(state.load_from_save)),
             DelayCommand => {
                 if let Some(code) = action(args, 1) {
-                    let ms = u64::from(seconds_ms(float(args, 0)));
+                    let ms = match u64::from(seconds_ms(float(args, 0))) {
+                        ms @ LATE_IN_CRUSH_MS.. => {
+                            ms + crush_longer(self.spell, self.view, self.book)
+                        }
+                        ms => ms,
+                    };
                     let talk = super::dialogue::running(&state.talk, &self.event);
                     let run = deferring_run(&self.event, caller);
                     let ai = self.event.ai == Some(caller);

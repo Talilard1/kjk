@@ -288,6 +288,7 @@ const GROUPS: &[Group] = &[
     ("knocked down clips", kjk_game::gait_probes::fall_probes),
     ("force fixes", ::sim_probes::force_probes::fixes::probes),
     ("power shapes", ::sim_probes::force_probes::shapes::probes),
+    ("force crush", ::sim_probes::crush_probes::probes),
     ("force scream", ::sim_probes::scream_probes::probes),
     ("holds", ::sim_probes::hold_probes::probes),
     ("power and feat cycle", ::sim_probes::power_cycle_probes::probes),

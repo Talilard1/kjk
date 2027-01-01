@@ -661,9 +661,10 @@ pub(crate) fn use_bar(
 /// bar key is held so they start as soon as the hand clears and continue
 /// channeling seamlessly; items stay with the item picker (`pick_view`),
 /// which reads their keys itself. `shapes` says which power each row casts
-/// as.
+/// as. Force Crush is cast with one press (`force::one_press`).
 fn queues(content: Content, shapes: &sim::combat::force::Shapes) -> bool {
     match content {
+        Content::Power(row) if sim::combat::force::one_press(row) => true,
         Content::Power(row) => !matches!(
             shapes.of_row(row),
             Some((

@@ -717,7 +717,7 @@ is that damage: it holds while the code waits (no level's time limit), and
 let go (released, out of reach or sight, knocked down) its ticks still to
 come and its victim's hold go with it (`scripts::LetGo`; owner's call
 2026-10-23). A resisted impact defers none, and the grip drops after its
-first half second. Heal, Valor,
+first half second. A player's Force Crush is no grip (below). Heal, Valor,
 Energy Resistance, Slow and Supress / Breach are pure casts (whom JA's
 range finds; the script heals, buffs, slows or ends effects). A toggle
 (speed, protect, absorb, rage, sight) keeps JA's delivery (the run, the FP
@@ -736,7 +736,29 @@ Fury counting kills for damage (JA's rage, its health cost and its ÷ on
 hits, gives way). KOTOR's states (`combat::effects::state`: the
 cutscene holds, Force Crush's, a mind trick, a droid's scramble) hold as
 long as their effects. They roll no saves, do not count as recent and have
-no immune second. Those rules are for the plain holds (C11). Under TSL's Force Body a cast's cost is 50 / 40 / 30 % from FP and
+no immune second. Those rules are for the plain holds (C11).
+
+**A player's Force Crush** is cast with one press (`force::one_press`,
+`Cast::cast_crush`), and the impact script of KOTOR 2 does the rest, as its
+own game has it. The script lifts the victim, rolls its save, and hurts it
+near the end. kjk makes the cast longer by `force.crush.longer_ms`, and the
+script holds and hurts the victim as much later
+(`script::engine::crush_longer`). At that moment the victim is thrown to the
+ground, whether it lives or dies (`Cast::drop_crushed`).
+- Nobody is held or carried, so letting go of the key does nothing. The
+  caster moves slowly during the cast and waits before the next one, as after
+  a grip.
+- A press that finds nobody costs nothing. A droid is not affected, and
+  neither is anyone who is still in the air or on the ground
+  (`Cast::thrown_down`), so one cast after another cannot keep anybody there.
+- Everybody that no player controls has Jedi Academy's grip of level 3 with
+  it, so nobody crushes the player. Without the script, and in Classic combat,
+  a player's cast is as it was.
+- Force Kill is not changed. It is still a grip.
+- `kjk sim probes --only "force crush"` checks these rules with a made-up
+  script (`sim_probes::world::crush_probes`).
+
+Under TSL's Force Body a cast's cost is 50 / 40 / 30 % from FP and
 as much from HP (`combat::effects::pay`), refused unless more than one HP
 is left after. Only Affliction and
 Plague stay native (KOTOR's are poisons, not carried out yet). Without a

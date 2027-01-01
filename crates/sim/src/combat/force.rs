@@ -450,6 +450,18 @@ impl ChannelSimExt for Channel {
     }
 }
 
+/// What the body of one who casts Force Crush plays: `forcecrush`, `animations.2da` row
+/// 459, once through (`asset_odyssey::creature::cast_rows`).
+pub const CRUSH_CLIP: u16 = 10_459;
+
+/// Whether one press of a player's power button is the whole cast of the power `row`, although
+/// it has the shape of a power that is held (`Shapes::of_row`). That is KOTOR 2's Force Crush.
+/// Its impact script lifts the enemy, crushes it and hurts it (`world::powers::Cast::cast_crush`).
+/// Every character that no player controls grips with it, as with Force Kill.
+pub fn one_press(row: u16) -> bool {
+    row == crate::combat::spells::FORCE_POWER_FORCE_CRUSH
+}
+
 /// Whether `row` is a power only its impact script casts
 /// (`Power::Scripted`): a row a Force power menu of the game offers
 /// (`Library::offered`) that has no shape (`Shapes::of_row`), other than the
@@ -504,6 +516,8 @@ pub fn push_pull_reach_with_rules(level: u8, book: &rules::RuleBook) -> f32 {
 /// Pull is cast at the level of the best push the character knows, but it
 /// costs what Force Push costs (`data_row`), whichever push that is
 /// (QUIRKS.md Q-0732).
+/// A player's Force Crush is cast by its impact script where `library` has it
+/// (`one_press`).
 pub fn selected(
     powers: &Powers,
     selected: u16,
@@ -518,6 +532,10 @@ pub fn selected(
     let row = selected;
     if !powers.has(row) {
         return None;
+    }
+    let offered = |library: &crate::script::Library| library.offered(row) != Menu::None;
+    if exact && one_press(row) && library.is_some_and(offered) {
+        return Some((Power::Scripted, 1, row));
     }
     let Some((power, level)) = shapes.of_row(row) else {
         return scripted(library, row).then_some((Power::Scripted, 1, row));

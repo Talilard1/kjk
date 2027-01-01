@@ -568,6 +568,7 @@ pub(super) fn force(
     }
     for at in 0..people.len() {
         cast.upkeep(at);
+        cast.drop_crushed(at);
     }
     for (row, body) in actors.iter_mut().zip(bodies) {
         row.4.0 = body;
@@ -956,8 +957,27 @@ impl Cast<'_, '_> {
         let pressed = held & !force.held;
         self.fighters[at].force.held = held & FORCE_BUTTONS;
         let powers = force::known_powers(&self.person(at).sheet);
-        let chosen = force::selected(&powers, selected, self.person(at).ordered, self.library);
-        let shapes = force::Shapes::of(self.library);
+        let ordered = self.person(at).ordered;
+        let chosen = force::selected(&powers, selected, ordered, self.library);
+        let library = self.library;
+        let shapes = force::Shapes::of(library);
+        // A power's own button holds the best that the character can hold. A player's Force
+        // Crush is no power to hold (`force::one_press`).
+        let at_once = |row: u16| {
+            let cast = force::selected(&powers, row, ordered, library);
+            force::one_press(row) && cast.is_some_and(|(power, ..)| power == Power::Scripted)
+        };
+        let best = |power: Power| {
+            let (row, level) = force::best(&powers, power, shapes)?;
+            if !at_once(row) {
+                return Some((row, level));
+            }
+            let held = (powers.rows()).filter(|&row| !at_once(row));
+            held.filter_map(|row| Some((row, shapes.of_row(row)?)))
+                .filter(|(_, (known, _))| *known == power)
+                .max_by_key(|(_, (_, level))| *level)
+                .map(|(row, (_, level))| (row, level))
+        };
         let holding = |power: Power| {
             held & held_button(power) != 0
                 || (held & buttons::FORCE_POWER != 0 && chosen.is_some_and(|(p, ..)| p == power))
@@ -971,7 +991,7 @@ impl Cast<'_, '_> {
             .chain(
                 HELD.into_iter()
                     .filter(|power| pressed & held_button(*power) != 0)
-                    .filter_map(|power| force::best(&powers, power, shapes).map(|(row, _)| row)),
+                    .filter_map(|power| best(power).map(|(row, _)| row)),
             );
         self.order(at, orders);
         if let Some(channel) = force.channel {
@@ -985,7 +1005,7 @@ impl Cast<'_, '_> {
                     Some((p, level, row)) if p == power && held & held_button(power) == 0 => {
                         (row, level)
                     }
-                    _ => force::best(&powers, power, shapes).unwrap_or((0, 1)),
+                    _ => best(power).unwrap_or((0, 1)),
                 };
                 self.row = row;
                 let reached_from = self.spells.len();
@@ -1924,6 +1944,28 @@ impl Cast<'_, '_> {
         }
     }
 
+    /// One that a player's Force Crush lifted is thrown to the ground `force.crush.slam_ms`
+    /// after the crush began, if it lives. The script of the power hurts it at that moment, so
+    /// one that dies of it falls then too. It gets up from where it lies. In KOTOR 2 the script
+    /// throws one that lives down only 0.4 seconds later, with a push that moves nobody. In
+    /// real-time combat a script's push does nothing (`script::Cast::script_pushes`), so the
+    /// fall is made here. The view draws the fall as a ragdoll's (`Fighter::blasted_ms`).
+    fn drop_crushed(&mut self, them: usize) {
+        let rules = &self.book.force.crush;
+        let (now, step) = (self.now, u64::from(self.msec));
+        let fighter = &self.fighters[them];
+        let slams = (fighter.effects.lasting.iter().flatten())
+            .filter(|l| l.modifies == Modifies::State && l.of == effects::state::CRUSH)
+            .filter(|l| l.until >= l.at + rules.slam_ms)
+            .any(|l| (l.at + rules.slam_ms..l.at + rules.slam_ms + step).contains(&now));
+        if !slams || self.force_cast_replaced || !fighter.alive() || fighter.saber.floored() {
+            return;
+        }
+        let fighter = &mut self.fighters[them];
+        fighter.saber.knock_down(now, rules.down_ms);
+        fighter.blasted_ms = now;
+    }
+
     /// Whether `them` is still down or held by a throw: knocked down (by a
     /// throw's own knockdown or its script's), held by Force Whirlwind's
     /// delivery, or held by a state that the script of a throw applied
@@ -2358,6 +2400,10 @@ impl Cast<'_, '_> {
         let Some(library) = self.library.filter(|_| self.scripted()) else {
             return;
         };
+        if force::one_press(self.row) {
+            self.cast_crush(at, cost, library);
+            return;
+        }
         match library.offered(self.row) {
             crate::script::Menu::Friendly => {
                 if !self.free_hand(at, false) || !self.pay(at, cost) {
@@ -2382,6 +2428,65 @@ impl Cast<'_, '_> {
             }
             crate::script::Menu::None => {}
         }
+    }
+
+    /// A player's Force Crush (`force::one_press`). One press is the whole cast. The script
+    /// lifts the character under the crosshair, crushes it and hurts it, and then it is thrown
+    /// down (`drop_crushed`). Nobody is held or carried.
+    ///
+    /// Three rules are those of a grip. A cast that finds nobody costs nothing. A droid is not
+    /// affected. The caster waits (`force.crush.cooldown_ms`) before the next cast. One that is
+    /// still in the air or on the ground is not taken either, so one cast after another cannot
+    /// keep anybody there.
+    fn cast_crush(&mut self, at: usize, cost: i32, library: &crate::script::Library) {
+        if !self.free_hand(at, false) || self.fighters[at].force.grip_ready > self.now {
+            return;
+        }
+        let rules = &self.book.force.crush;
+        let eye = self.person(at).eye();
+        match self.aimed_creature_or_placeable(at, eye, rules.range) {
+            Some(AimTarget::Creature(them)) => {
+                let droid = self.person(them).sheet.flags & flags::DROID != 0;
+                let fighter = &self.fighters[them];
+                let crushed = (fighter.effects.running(self.now))
+                    .any(|l| l.modifies == Modifies::State && l.of == effects::state::CRUSH);
+                if droid
+                    || crushed
+                    || !fighter.alive()
+                    || !self.scene.harms(at, them)
+                    || self.spared(at, them)
+                    || self.thrown_down(them)
+                    || !self.pay(at, cost)
+                {
+                    return;
+                }
+                self.cast_at(at, Some(them), &[them]);
+            }
+            Some(AimTarget::Placeable(oid, pos)) => {
+                if !self.pay(at, cost) {
+                    return;
+                }
+                self.cast_at_ids(at, Some((oid, pos)), &[oid]);
+            }
+            None => return,
+        }
+        self.fighters[at].force.tricked = 0;
+        // The script is as much later (`script::engine::crush_longer`).
+        let mut talent = library.spell(self.row);
+        let longer = u16::try_from(rules.longer_ms).unwrap_or(u16::MAX);
+        talent.cast_ms = talent.cast_ms.saturating_add(longer);
+        self.cast_clips(at, talent);
+        let hand = self.fighters[at].force.hand;
+        let until = hand.map_or(self.now, |(_, until)| until);
+        self.fighters[at].force.grip_ready = until + rules.cooldown_ms;
+    }
+
+    /// Whether `at` casts Force Crush now (`cast_crush`): its hand is out, and its body plays
+    /// the clip of the power.
+    fn crushing(&self, at: usize) -> bool {
+        let fighter = &self.fighters[at];
+        let casts = matches!(fighter.force.hand, Some((Gesture::Cast, until)) if until > self.now);
+        casts && (fighter.acting).is_some_and(|acting| acting.animation == force::CRUSH_CLIP)
     }
 
     /// The hand of `at`'s scripted power busy for the row's cast time
@@ -2921,6 +3026,10 @@ impl Cast<'_, '_> {
         {
             speed *= self.book.force.grip.gripping_scale;
         }
+        let crushing = self.crushing(at);
+        if crushing {
+            speed *= self.book.force.crush.casting_scale;
+        }
         if gripper.is_some() {
             speed *= self.book.force.grip.gripped_scale[usize::from(speeding)];
         }
@@ -2954,6 +3063,9 @@ impl Cast<'_, '_> {
             (Some((Gesture::Choke, _)), _) => choke,
             (Some((Gesture::Push, _)), _) => Some((Anim::BOTH_FORCEPUSH, false)),
             (Some((Gesture::Pull, _)), _) => Some((Anim::BOTH_FORCEPULL, false)),
+            // Under the clip of Force Crush the hand is held out as a grip's is. One sees
+            // that hand before the own eyes and on a body that has no such clip.
+            (Some((Gesture::Cast, _)), _) if crushing => Some((Anim::BOTH_FORCEGRIP_HOLD, false)),
             // The row's own clips show it (`Fighter::acting`).
             (Some((Gesture::Cast, _)), _) => None,
             // A character with no weapon in its hands casts lightning with

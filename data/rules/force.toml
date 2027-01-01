@@ -698,7 +698,9 @@ of sight (and at ranks 1–2, if they leave your front arc). It also ends if
 the target's Force Resistance cancels it. When the power's script runs, the
 grip lasts until the script deals its last damage; letting go early cancels
 the remaining damage. The Jedi then pays the power's Force points once, when
-the grip takes hold, and nothing more while the grip lasts.
+the grip takes hold, and nothing more while the grip lasts. Force Crush is a
+rank 3 grip only for a character that no player controls. A player casts it
+with one press.
 """
 applies = ["spell:FORCE_POWER_WOUND", "spell:FORCE_POWER_CHOKE", "spell:FORCE_POWER_KILL", "spell:FORCE_POWER_FORCE_CRUSH"]
 
@@ -896,6 +898,80 @@ range = [0, 2]
 summary = "A gripped target moves at {force.grip.gripped_scale[0]:bare}× speed ({force.grip.gripped_scale[1]:bare}× under a speed power)."
 source = "JA"
 see = "sim::world::powers::Cast::upkeep"
+
+[crush]
+title = "Force Crush"
+summary = """
+Press the key once to lift one living enemy into the air, crush the enemy and
+throw the enemy to the ground. The enemy can be up to {force.crush.range:m}
+away and cannot act until it gets up again. Droids are not affected.
+"""
+detail = """
+Only a character that a player controls casts the power so. KOTOR 2's own
+impact script of Force Crush decides the damage, the saving throw and whether
+the enemy resists the Force. The Jedi does not hold or carry the enemy. The
+power does not affect an enemy that is still in the air or on the ground from
+another power or a knockdown, and a cast that finds nobody costs nothing.
+"""
+applies = ["spell:FORCE_POWER_FORCE_CRUSH"]
+
+[crush.range]
+name = "Crush Range"
+value = 590.0
+unit = "units"
+range = [64, 4096]
+summary = "The power reaches an enemy up to {force.crush.range:m} away in line of sight."
+source = "ours (KOTOR's medium range in ranges.2da)"
+see = "sim::world::powers::Cast::cast_crush"
+
+[crush.longer_ms]
+name = "Longer Cast"
+type = "u64"
+value = 650
+unit = "ms"
+range = [0, 5000]
+summary = "The cast lasts {force.crush.longer_ms:s} longer than in KOTOR 2. The enemy rises and resists for longer, and the damage comes later by as much."
+source = "ours"
+see = "sim::script::engine::crush_longer"
+
+[crush.slam_ms]
+name = "Slam"
+type = "u64"
+value = 2290
+unit = "ms"
+range = [0, 10_000]
+summary = "The enemy is slammed to the ground {force.crush.slam_ms:s} after the cast begins."
+source = "KOTOR 2's impact script does its damage 1.64 s after the cast, and a player's cast is 0.65 s longer"
+see = "sim::world::powers::Cast::drop_crushed"
+
+[crush.down_ms]
+name = "Crush Knockdown"
+type = "u64"
+value = 700
+unit = "ms"
+range = [0, 5000]
+summary = "An enemy that lives stays down for {force.crush.down_ms:s} after the slam."
+source = "ours (the same as after a rank 3 throw)"
+see = "sim::world::powers::Cast::drop_crushed"
+
+[crush.casting_scale]
+name = "Crushing Speed"
+value = 0.4
+unit = "×"
+range = [0, 2]
+summary = "The Jedi moves at {force.crush.casting_scale:bare}× normal speed during the cast."
+source = "ours (the same as while gripping)"
+see = "sim::world::powers::Cast::upkeep"
+
+[crush.cooldown_ms]
+name = "Crush Delay"
+type = "u64"
+value = 3000
+unit = "ms"
+range = [0, 20_000]
+summary = "After the cast ends, the Jedi must wait {force.crush.cooldown_ms:s} before the next one."
+source = "ours (the same as after a grip)"
+see = "sim::world::powers::Cast::cast_crush"
 
 [speed]
 title = "Burst of Speed, Knight Speed and Master Speed"

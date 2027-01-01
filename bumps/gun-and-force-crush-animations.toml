@@ -1,3 +1,3 @@
-# The sim's hash moves on purpose: two cases of getting up from the floor
-# work differently.
-sim = "under the Advanced rules a player's jump on the floor rolls back to the feet; one that rolls back to its feet and saves against a push or pull, or stops it, goes on with the roll"
+# The sim's hash moves on purpose: a player's Force Crush works differently,
+# and so do two cases of getting up from the floor.
+sim = "one press of a player's Force Crush casts KOTOR 2's own power in the action modes, whose victim is held 0.65 s longer, is hurt as much later and is thrown down at that moment; under the Advanced rules a player's jump on the floor rolls back to the feet; one that rolls back to its feet and saves against a push or pull, or stops it, goes on with the roll"

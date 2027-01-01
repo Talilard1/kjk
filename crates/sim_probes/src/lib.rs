@@ -29,6 +29,7 @@ pub use world::cheats_probes;
 pub use world::choice_probes;
 pub use world::companion_talent_probes;
 pub use world::coop_items;
+pub use world::crush_probes;
 pub use world::destroy_probes as destroys;
 pub use world::doorway_probes;
 pub use world::effects_probes;
@@ -236,6 +237,7 @@ pub mod world {
     pub mod bulk_probes;
     pub mod choice_probes;
     pub mod companion_talent_probes;
+    pub mod crush_probes;
     pub mod effects_probes;
     pub mod enemy_choice_probes;
     pub mod feat_choice_probes;

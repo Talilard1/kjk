@@ -143,6 +143,7 @@ crates/sim_world/src/combat/fighter.rs EVENTS  # a snapshot ring's size
 crates/sim_world/src/combat/fighter.rs FINISHERS  # a table's size: the three finisher clips KOTOR 2 has for each unarmed style (`duel::fists::FINISHER_HIT_MS`)
 crates/sim_world/src/combat/fighter.rs STYLES  # a table's size: the three styles bare hands punch in (`Melee::fist_style`)
 crates/sim_world/src/combat/force.rs FEAR  # IMMUNITY_TYPE_* script constant
+crates/sim/src/combat/force.rs CRUSH_CLIP  # a row of animations.2da: forcecrush, which the caster of Force Crush plays
 crates/sim/src/combat/force.rs GESTURES  # enum order for the wire encoding
 crates/sim_world/src/combat/force.rs MIND_SPELLS  # IMMUNITY_TYPE_* script constant
 crates/sim_world/src/combat/force.rs PARALYSIS  # IMMUNITY_TYPE_* script constant
@@ -626,6 +627,7 @@ crates/sim/src/script/engine.rs HEAL_TARGET  # a `last` kind id
 crates/sim/src/script/engine.rs HOSTILE  # a `last` kind id
 crates/sim/src/script/engine.rs INVENTORY  # iterator kind id
 crates/sim/src/script/engine.rs KILLER  # a `last` kind id
+crates/sim/src/script/engine.rs LATE_IN_CRUSH_MS  # a moment in KOTOR 2's own script of Force Crush, which tells its late parts from its early ones
 crates/sim/src/script/engine.rs LIGHT_SIDE  # script constant: ALIGNMENT_*
 crates/sim/src/script/engine.rs LIVE_YAVIN  # script constant: LIVE_CONTENT_PKG1
 crates/sim/src/script/engine.rs LOCKED  # a `last` kind id
