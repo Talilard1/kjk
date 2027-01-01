@@ -75,6 +75,11 @@ pub const CHANGE: &str = "sound/weapons/change.wav";
 /// (`VFX_IMP_FORCE_PUSH`'s `SoundImpact`).
 const PUSH_CAST: &str = "v_useforce";
 const PUSH: &str = "v_imp_frcpush";
+/// The cast of Force Crush: its `castsound` in KOTOR 2.
+const CRUSH_CAST: &str = "v_imp_crush";
+/// KOTOR 2's long version of that sound. It is a part of the one that a player's cast has
+/// (`crush_sound`).
+const CRUSH_LONG: &str = "cs_playercrush";
 /// How often a gripped character sounds the grip (ms).
 const GRIP_EVERY_MS: u64 = 1000;
 
@@ -111,6 +116,7 @@ pub fn sounds() -> Vec<String> {
     .map(ja)
     .to_vec();
     names.extend((1..=3).map(|n| ja(&format!("lightninghit{n}.wav"))));
+    names.extend(crate::crush_sound::CHEWS.map(String::from));
     names.extend([CHARGE, THROW, FUSE_LOOP, WARNING, SELECT, CHANGE].map(String::from));
     names
 }
@@ -120,6 +126,8 @@ pub fn kotor_sounds() -> Vec<&'static str> {
     let mut resrefs = vec![
         PUSH_CAST,
         PUSH,
+        CRUSH_CAST,
+        CRUSH_LONG,
         "gui_inject",
         "gui_upgrade",
         "gen_shieldbluon",
@@ -498,7 +506,15 @@ fn changes(
     let hand_new = force.hand.map(|(_, until)| until) != was.hand.map(|(_, until)| until)
         && force.hand.is_some_and(|(_, until)| until > now);
     if hand_new && !cast && f.fp < before.fp {
-        cues.push(on(entity, kotor(PUSH_CAST), Channel::Auto, ms));
+        // A player's Force Crush lasts longer than KOTOR 2's, and so does its sound.
+        let crush = (f.acting).filter(|a| a.animation == sim::combat::force::CRUSH_CLIP);
+        let animation = (asset_ja::act::crush::LASTS_S * 1000.0) as u32;
+        let sound = match crush {
+            Some(acting) if acting.ms > animation => crate::crush_sound::LONGER.to_string(),
+            Some(_) => kotor(CRUSH_CAST),
+            None => kotor(PUSH_CAST),
+        };
+        cues.push(on(entity, sound, Channel::Auto, ms));
         cast = true;
     }
     // A heal: the power button pressed with a heal selected, paid. The

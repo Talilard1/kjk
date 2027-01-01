@@ -139,6 +139,19 @@ impl Bank {
         }
     }
 
+    /// The samples of sound `name`, its two sides in one, and how many of
+    /// them a second has.
+    pub fn samples(&self, name: &str) -> Option<(u32, Vec<f32>)> {
+        let (rate, frames) = self.clips.get(name)?.stereo();
+        let middle = |[left, right]: [f32; 2]| (left + right) / 2.0;
+        Some((rate, frames.into_iter().map(middle).collect()))
+    }
+
+    /// Puts a sound that the game made itself into the bank.
+    pub fn add(&mut self, name: &str, clip: Clip) {
+        self.clips.insert(name.to_string(), clip);
+    }
+
     /// Makes `name` play the clip of `fallback` when `name` itself was not
     /// read.
     pub fn stand_in(&mut self, name: &str, fallback: &str) {

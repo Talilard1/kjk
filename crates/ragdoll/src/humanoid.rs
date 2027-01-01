@@ -235,6 +235,16 @@ const PARTS: [PartPlan; 14] = [
     RIGHT_LEG[2],
 ];
 
+/// How far the joints of a broken leg swing and twist (degrees, `Template::with_broken_legs`).
+pub(crate) const BROKEN: [(&str, f32, f32); 6] = [
+    ("thigh left", 80.0, 60.0),
+    ("thigh right", 80.0, 60.0),
+    ("shin left", 95.0, 50.0),
+    ("shin right", 95.0, 50.0),
+    ("foot left", 55.0, 45.0),
+    ("foot right", 55.0, 45.0),
+];
+
 pub const PLAN: Plan = Plan {
     parts: &PARTS,
     mass: MASS,

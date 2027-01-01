@@ -466,6 +466,38 @@ impl Template {
         Ok(Template::new(parts, plan.mass, Material::Flesh))
     }
 
+    /// The same body with broken legs: its knees bend every way, and its hips and ankles give
+    /// more (`humanoid::BROKEN`). A body without such legs stays as it is.
+    pub fn with_broken_legs(&self) -> Template {
+        let mut broken = self.clone();
+        for index in 0..broken.parts.len() {
+            let part = &self.parts[index];
+            let gives = (crate::humanoid::BROKEN.iter()).find(|(name, ..)| *name == part.name);
+            let (Some(&(_, cone, twist)), Some(parent), Some(joint)) =
+                (gives, part.parent, part.joint)
+            else {
+                continue;
+            };
+            let kind = JointKind::Ball {
+                cone: cone.to_radians(),
+                twist: twist.to_radians(),
+            };
+            broken.parts[index].joint = Some(match joint.kind {
+                JointKind::Ball { .. } => Joint { kind, ..joint },
+                JointKind::Hinge { .. } => {
+                    let bone = part.rest.rotation * part.solid.axis();
+                    Joint::at(
+                        (self.parts[parent].rest, part.rest),
+                        part.rest.translation,
+                        (bone, Quat::IDENTITY),
+                        kind,
+                    )
+                }
+            });
+        }
+        broken
+    }
+
     /// A template of `parts`, which touch each other as their groups say.
     pub(crate) fn new(parts: Vec<Part>, mass: f32, material: Material) -> Template {
         // Which parts touch is a bit each; a collider names its part in 8.

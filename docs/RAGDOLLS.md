@@ -189,6 +189,16 @@ deterministic and costs the sim nothing. Rapier, 120 steps a second.
   (`ragdolls::ease_up`). Every node that the fall placed turns from how it
   hung from its parent in the fall to how it hangs in the get-up, so the head
   keeps its distance from the neck all the way.
+- A body that Force Crush slams onto its feet (`COMBAT.md`) is a ragdoll only
+  a moment after its feet hit the ground. The animation moves it until then
+  (`cast::crushing::slams`). Its legs are broken
+  (`Template::with_broken_legs`): the knees swing every way, and the hips and
+  the ankles give more (`humanoid::BROKEN`). `World::drop_broken` lets it go.
+  The pelvis drops faster than the chest, and the chest goes backward and a
+  little to one side (`world::DROPS`), so the body falls onto its broken legs
+  and topples over. It falls freely near its place in the game and is held
+  back beyond that (`World::keep_near`, `ragdolls::TOPPLES_M`), because one
+  that lives gets up there.
 - Drawn: each part's node turned as its body is (placed too where it does
   not hang below its ragdoll parent: KOTOR's thighs); other nodes keep the
   animation's turn. Dumps: `characters.ragdolls`, `ragdoll_ms`, `falls`.

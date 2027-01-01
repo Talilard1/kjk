@@ -296,6 +296,7 @@ moves.
 - **Throws** (`act::throw`) are in `COMBAT.md`, "How `kjk play` shows a throw".
 - **Lean** (`act::lean`). The trunk leans a little into a start, a stop and a
   turn.
+- **Force Crush** (`act::crush`) is in `COMBAT.md`.
 
 ## Droids built like a man (`asset_ja::droid`, `game::cast::droid`)
 HK-47 moves with KOTOR's own animations for him, read from the player's game.

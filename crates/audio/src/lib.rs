@@ -18,6 +18,7 @@ pub mod probes;
 pub mod room;
 pub mod spatial;
 mod stream;
+mod stretch;
 pub mod through;
 pub mod wav;
 
@@ -27,4 +28,5 @@ pub use ears::late_by;
 pub use mixer::{Bed, Bus, CAPTURE_RATE, Channel, Hideable, Holder, Mixer, Output, Sound};
 pub use spatial::{Emitter, Falloff, Listener};
 pub use stream::Stream;
+pub use stretch::stretched;
 pub use through::Way;

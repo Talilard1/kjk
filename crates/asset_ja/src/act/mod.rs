@@ -7,6 +7,7 @@
 //! moves as JA has it (`cast::place`). One with a lightsaber or another blade in its hands does
 //! too, unless it throws a grenade.
 
+pub mod crush;
 pub mod curve;
 pub mod feet;
 pub mod gunner;

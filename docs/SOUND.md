@@ -19,6 +19,13 @@ the mixer starts each then. What plays when: the fight's in `COMBAT.md`,
   behind an empty `data` chunk taken out while a plain empty-data PCM WAV
   decodes as silence, IMA ADPCM decoded block by block by
   `fmt_odyssey::wav::Ima`).
+- **Made sounds** (`game::crush_sound`). A player's Force Crush lasts longer
+  than KOTOR 2's sound of it, so a longer sound is made out of the player's own
+  files when a session begins. It lies in the bank as `made/force_crush`. The
+  rumble in the middle of KOTOR 2's sound is made longer without a change of
+  its pitch (`audio::stretched`). KOTOR 2's own long version of the sound and
+  the chewing of Jedi Academy's rancor are mixed into it. A file that is
+  missing is left out, and without KOTOR 2's sound nothing is made.
 - **Beds are streamed** (`audio::Stream`): music, ambience and a movie's
   sound are kept as their coded bytes (MP3, IMA ADPCM, PCM) and decoded as
   they play, through the same decoder a clip is decoded whole with (an

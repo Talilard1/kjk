@@ -281,6 +281,7 @@ const NON_STANDING_CLIPS: &[&str] = &[
     "talkpronedie",
     "choke",
     "whirlwind",
+    "crushdamage",
     "paralyzed",
     "disabled",
     "diveroll",

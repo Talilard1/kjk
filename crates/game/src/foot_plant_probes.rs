@@ -651,6 +651,7 @@ fn standing_clips() -> Result<String, String> {
         "cuthand",
     ];
     let drop = [
+        "crushdamage",
         "animloop01",
         "meditatesit",
         "meditate",

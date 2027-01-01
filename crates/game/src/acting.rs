@@ -93,6 +93,7 @@ const ENGINE_CLIPS: &[(u16, &str)] = &[
     (ASLEEP, "sleep"),
     (PARALYZED, "paralyzed"),
     (DISABLED, "disabled"),
+    (CRUSHED, "crushdamage"),
 ];
 
 /// The constants a body has a clip for, and the clip's name: the scripts'
@@ -199,6 +200,11 @@ pub const DISABLED: u16 = asset_odyssey::creature::LOOPED + 270;
 /// A body in TSL's Force Crush (state 15), `animations.2da` row 460
 /// `crushdamage`, which the table marks fire-and-forget.
 pub const CRUSHED: u16 = asset_odyssey::creature::ONCE + 460;
+
+/// The caster of Force Crush, `animations.2da` row 459 `forcecrush`
+/// (`creature::CAST_CLIPS`).
+pub const CRUSHING: u16 = sim::combat::force::CRUSH_CLIP;
+const _: () = assert!(CRUSHING == asset_odyssey::creature::ONCE + 459);
 
 /// `ANIMATION_LOOPING_HORROR`: the body's own `horror` clip (state 8).
 const HORROR: u16 = 18;
@@ -2334,6 +2340,9 @@ fn rising(clip: &Animator, acting: &Acting, shown_since: Option<f64>, ms: f64) -
 /// too, and so does an animation that hides the equipped items
 /// (`hides_items`), such as Security.
 pub fn undisturbed(fighter: &Fighter, acting: Option<&Acting>, moving: bool, ms: f64) -> bool {
+    if acting.is_some_and(|acting| acting.animation == CRUSHING) {
+        return fighter.alive() && !fighter.saber.floored();
+    }
     !moving
         && fighter.alive()
         && (!fighter.fighting(ms as u64)
@@ -2438,7 +2447,11 @@ fn shown<'a>(
     let (end, out) = clip_end(acting, animator, broke);
     let left = ((end - at_ms) / out).clamp(0.0, 1.0) as f32;
     let weight = blended_in(fade_in, transition) * left;
-    let at = if plays_once(acting.animation) {
+    let at = if matches!(acting.animation, CRUSHING | CRUSHED) {
+        // A player's Force Crush lasts longer than its two animations. How far in they are then
+        // is worked out where they are shown (`cast::crushing::Crush::of`).
+        clip_at.min((once_ms(acting, length) / 1000.0) as f32)
+    } else if plays_once(acting.animation) {
         clip_at.min(length)
     } else {
         animator.looped(clip_at)

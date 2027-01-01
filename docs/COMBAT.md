@@ -1956,6 +1956,24 @@ sinks as the body jumps and lands. When the body rolls, flips or jumps out of
 a flip, the eye stays on the drawn head and the gun goes with the body
 (`first_person::turned`).
 
+**Force Crush as it is drawn.** The caster and the victim play KOTOR 2's own
+animations of the power, `forcecrush` and `crushdamage`, read from the
+player's game (`cast::crushing`). kjk turns their joints further on top of
+them (`asset_ja::act::crush`). The caster winds up, thrusts the left hand out,
+trembles as it squeezes and pulls the arm down with its whole trunk. Its
+fingers close in time with the victim. The victim is pulled apart as it is
+lifted, wrung backward by five squeezes, and slammed onto its feet. The stop
+breaks its legs, and from then on it is a ragdoll (`docs/RAGDOLLS.md`). Both
+animations go slower while the victim rises, for as much longer as a player's
+cast is.
+- A lit lightsaber stays in the right hand, laid back along the forearm. A
+  weapon on the belt stays there until the cast is over.
+- Before the own eyes the left hand goes where the eyes would see it in the
+  same animation (`crushing::Crush::own_arm`).
+- The floor's dust flies up at the slam, and the camera of the player who
+  cast the power shakes, if the option "Combat camera shake" is on (`landing_fx`).
+- The sound is a longer one (`docs/SOUND.md`, "Made sounds").
+
 ```bash
 kjk play --stage end_m01aa --arrive wp_end_weld01_02 --hostile end_sith2 \
   --hostile end_sith3 --ally end_trask --moves '200ms yaw 186; 12s attack yaw 186'

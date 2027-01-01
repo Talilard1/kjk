@@ -1239,6 +1239,7 @@ pub fn load_for(
             &resrefs.collect::<Vec<_>>(),
             &mut notes,
         );
+        crate::crush_sound::make(&mut sounds);
         wire_kotor_sound_fallbacks(&mut sounds, &weapon_sounds);
     });
     let armory = crate::armory::Setup {

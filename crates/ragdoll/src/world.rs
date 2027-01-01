@@ -33,6 +33,16 @@ const TWIST_SLACK: f32 = 0.03;
 /// The share of the velocity gap a drive at full strength closes each
 /// step: below one half the pull settles without ringing.
 const GAIN: f32 = 0.4;
+/// How fast the parts of a body go on whose legs broke as it was slammed onto its feet
+/// (`World::drop_broken`, metres a second): to its left, backwards and down. The body drops onto
+/// its broken legs, and its trunk goes over backwards and to one side.
+const DROPS: [(&str, [f32; 3]); 4] = [
+    ("pelvis", [0.0, 1.8, 10.7]),
+    ("belly", [0.0, 0.0, 4.1]),
+    ("chest", [1.35, 4.0, 2.7]),
+    ("head", [0.0, 1.7, 0.0]),
+];
+
 /// The strongest turn a joint's muscle makes at full tone (N·m): anything
 /// harder bends the joint.
 const MAX_TORQUE: f32 = 450.0;
@@ -41,6 +51,11 @@ const MAX_TORQUE: f32 = 450.0;
 const MAX_HOLD: f32 = 120.0;
 /// The fastest a body is thrown (m/s): across, and up or down.
 const MAX_THROW: (f32, f32) = (5.0, 3.5);
+/// How long `World::keep_near` takes to bring a ragdoll back as near as it may
+/// be to its body in the game (s), and the smallest change of velocity it makes
+/// (m/s).
+const STEER_S: f32 = 0.15;
+const STEER_LEAST: f32 = 0.05;
 /// The level's friction and bounce (a body's own come from its material).
 const FRICTION: f32 = 0.85;
 const BOUNCE: f32 = 0.05;
@@ -744,6 +759,65 @@ impl World {
         if muscles.hold > 0.0 {
             for &handle in &ragdoll.bodies {
                 self.physics.wake_up(handle, true);
+            }
+        }
+    }
+
+    /// Lets a ragdoll go that stands on its broken legs, after Force Crush slammed it onto its
+    /// feet. Its trunk drops (`DROPS`), and nothing else of it moves yet. `left` and `back` are the
+    /// ways to its left and backwards (world). For the mirror image of a body, `left` is the way to
+    /// its right.
+    pub fn drop_broken(&mut self, id: Id, [left, back]: [Vec3; 2]) {
+        let World {
+            physics, ragdolls, ..
+        } = self;
+        let Some(ragdoll) = ragdolls.get_mut(id.0 as usize).and_then(Option::as_mut) else {
+            return;
+        };
+        ragdoll.launched = true;
+        for (&handle, part) in ragdoll.bodies.iter().zip(&ragdoll.template.parts) {
+            let drops = DROPS.iter().find(|(name, _)| *name == part.name);
+            let [aside, behind, down] = drops.map_or([0.0; 3], |&(_, speeds)| speeds);
+            if let Some(rigid) = physics.bodies.get_mut(handle) {
+                let speed = left * aside + back * behind - Vec3::Z * down;
+                rigid.set_linvel(vector(speed), true);
+                rigid.set_angvel(vector(Vec3::ZERO), true);
+            }
+        }
+    }
+
+    /// Keeps a whole ragdoll that falls by itself within `reach` metres across of where the game
+    /// has its body (`at`, world), so that the body gets up near the place where it lies. It
+    /// tumbles as it would until it is as far away as that.
+    pub fn keep_near(&mut self, id: Id, at: Vec3, reach: f32) {
+        let World {
+            physics, ragdolls, ..
+        } = self;
+        let Some(ragdoll) = ragdolls.get(id.0 as usize).and_then(Option::as_ref) else {
+            return;
+        };
+        let (mut mass, mut middle, mut moving) = (0.0, Vec3::ZERO, Vec3::ZERO);
+        for (&handle, part) in ragdoll.bodies.iter().zip(&ragdoll.masses) {
+            if let Some(body) = physics.bodies.get(handle) {
+                mass += part.mass;
+                middle += vec3(body.position().translation) * part.mass;
+                moving += vec3(body.linvel()) * part.mass;
+            }
+        }
+        if mass <= 0.0 {
+            return;
+        }
+        let gap = (at - middle / mass).with_z(0.0);
+        let far = gap.length() - reach;
+        let back = gap.normalize_or_zero();
+        let change = back * (far / STEER_S - (moving / mass).dot(back)).max(0.0);
+        if far <= 0.0 || change.length() < STEER_LEAST {
+            return;
+        }
+        for &handle in &ragdoll.bodies {
+            if let Some(rigid) = physics.bodies.get_mut(handle) {
+                let linvel = vec3(rigid.linvel()) + change;
+                rigid.set_linvel(vector(linvel), true);
             }
         }
     }

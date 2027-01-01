@@ -71,6 +71,7 @@ pub mod combat_modes;
 pub mod console_view;
 pub mod course;
 pub mod crash;
+pub(crate) mod crush_sound;
 pub mod dangly;
 pub mod debug_terminal;
 pub mod detail_normals;

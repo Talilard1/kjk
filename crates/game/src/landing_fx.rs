@@ -17,19 +17,28 @@
 //!   gravel (the floor's ground, from its texture: `collision::Ground`):
 //!   JA's landing effect for it (`materials/<ground>_large`) where it
 //!   touched, its dust and its own sound (`sand_land`, `snow_land`, …).
+//!
+//! One whom Force Crush slams onto its feet is not JA's. Its feet hit the floor at
+//! `crush::LANDS_S` (`sim::world::powers::Cast::drop_crushed`). That raises the ground's dust
+//! and shakes the camera of the player who cast it. The crunch is in the sound of the power
+//! (`power_fx`).
 
 use std::collections::BTreeMap;
 
+use asset_ja::act::crush;
 use audio::Channel;
 use bevy::prelude::*;
 use collision::{Contents, Extents, Ground};
+use sim::combat::effects::{Modifies, state};
 use sim::combat::saber::Kit;
 use sim::motion::{MotionState, events};
-use sim::{EntityState, Instances, Level, SimId, Snapshot};
+use sim::{EntityState, Instances, Level, Seat, SimId, Snapshot};
 
+use crate::blade_fx::ClashShake;
 use crate::cast;
 use crate::fight_effects::{Burst, Bursts, FightDrawn};
-use crate::sim_host::{PresentedSnapshot, SceneSwap};
+use crate::script_fx::Shake;
+use crate::sim_host::{OwnSeat, PresentedSnapshot, SceneSwap};
 use crate::sound::{Cue, Cues};
 
 const UNIT: f32 = asset_ja::UNIT;
@@ -52,6 +61,11 @@ const DUST_SPEED: f32 = 300.0;
 /// How far below its box's origin a landing's ground is looked for (units:
 /// the 24 to the soles and a margin).
 const GROUND: f32 = 40.0;
+
+/// How the camera of the player who casts Force Crush shakes as the body hits the floor: how
+/// long (ms of real time) and how strongly (`Shake::scale`). The option "Combat camera shake"
+/// gates it as it does every other shake (`play_view`).
+const SLAM_SHAKES: (u64, f32) = (170, 1.3);
 
 /// The grounds JA raises dust from, and their landing effects.
 const DUSTS: [(Ground, &str); 5] = [
@@ -82,7 +96,20 @@ pub(crate) fn uninstall(world: &mut World) {
 #[derive(Resource, Default)]
 struct Falls {
     seen: BTreeMap<SimId, (f32, f32)>,
+    /// Whom Force Crush lifted last.
+    crushes: BTreeMap<SimId, Crush>,
     generation: u32,
+}
+
+/// One whom Force Crush lifted.
+struct Crush {
+    /// When it caught the body, and when the feet of the body hit the floor (sim ms).
+    at: u64,
+    lands: u64,
+    /// Who cast it.
+    by: u32,
+    /// Whether the body has hit the floor.
+    hit: bool,
 }
 
 impl Plugin for LandingFxPlugin {
@@ -102,6 +129,8 @@ fn sound(
     swap: Res<SceneSwap>,
     mut falls: ResMut<Falls>,
     (mut cues, mut bursts): (ResMut<Cues>, ResMut<Bursts>),
+    (seat, real): (Option<Res<OwnSeat>>, Res<Time<Real>>),
+    mut shake: Option<ResMut<ClashShake>>,
 ) {
     let falls = &mut *falls;
     if swap.generation != falls.generation {
@@ -110,8 +139,21 @@ fn sound(
             ..Falls::default()
         };
     }
+    let seat = seat.map_or(Seat(0), |seat| seat.0);
     for snapshot in &presented.1 {
         for entity in &snapshot.entities {
+            if let Some(by) = slammed(entity, snapshot, &mut falls.crushes) {
+                hits_floor(entity, snapshot, (&swap.level, &mut bursts.0));
+                let own = snapshot.body(seat).is_some_and(|own| own.id.0 == by);
+                if let Some(shake) = shake.as_mut().filter(|_| own) {
+                    let (total, scale) = SLAM_SHAKES;
+                    shake.0 = Some(Shake {
+                        from: real.elapsed().as_millis() as u64,
+                        total,
+                        scale,
+                    });
+                }
+            }
             let Some(player) = &entity.player else {
                 continue;
             };
@@ -128,6 +170,57 @@ fn sound(
                 );
             }
         }
+    }
+}
+
+/// Who threw `entity` to the ground with Force Crush, in the step that its body hits it.
+fn slammed(
+    entity: &EntityState,
+    snapshot: &Snapshot,
+    crushes: &mut BTreeMap<SimId, Crush>,
+) -> Option<u32> {
+    let fighter = entity.fighter.as_ref()?;
+    let held = (fighter.effects.running(snapshot.time_ms))
+        .find(|l| l.modifies == Modifies::State && l.of == state::CRUSH);
+    if let Some(l) = held
+        && crushes.get(&entity.id).is_none_or(|crush| crush.at != l.at)
+    {
+        // A player's cast is longer than the animation, all before the slam.
+        let animation = (crush::LASTS_S * 1000.0) as u64;
+        let longer = l.until.saturating_sub(l.at + animation);
+        let crush = Crush {
+            at: l.at,
+            lands: l.at + longer + (crush::LANDS_S * 1000.0) as u64,
+            by: l.by,
+            hit: false,
+        };
+        crushes.insert(entity.id, crush);
+    }
+    let crush = crushes.get_mut(&entity.id)?;
+    if crush.hit || snapshot.time_ms < crush.lands {
+        return None;
+    }
+    crush.hit = true;
+    (!fighter.alive() || fighter.saber.floored()).then_some(crush.by)
+}
+
+/// The dust that the body of `entity` raises as it hits the floor.
+fn hits_floor(
+    entity: &EntityState,
+    snapshot: &Snapshot,
+    (level, bursts): (&Level, &mut Vec<Burst>),
+) {
+    let ms = snapshot.time_ms as f32;
+    let at = Vec3::from_array(entity.position) / UNIT;
+    if let Some((effect, ground, normal)) = ground(level, snapshot, at) {
+        bursts.push(Burst {
+            effect,
+            at: ground,
+            normal,
+            ms,
+            times: 2,
+            axis: None,
+        });
     }
 }
 

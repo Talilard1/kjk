@@ -768,6 +768,15 @@ impl HeadBone {
         ))
     }
 
+    /// How the head's node is turned from its rest, in the model's space, its nodes posed as
+    /// they stand.
+    fn stands(&self, transforms: &impl Transforms) -> Option<Quat> {
+        let turned = (self.above.iter().chain([&self.node]))
+            .map(|&e| transforms.read(e).map(|t| t.rotation))
+            .try_fold(Quat::IDENTITY, |above, own| Some(above * own?))?;
+        Some((turned * self.rest.inverse()).normalize())
+    }
+
     /// Where the bottom of the face's jaw (`jaw`) stands in the model's
     /// space, its nodes posed as they stand. None for a head with no face
     /// node under its own.
@@ -970,6 +979,81 @@ impl Head {
         self.dropped = Vec3::ZERO;
     }
 
+    /// Turns the head at `ms` further than its body's clips have it, for a body that plays an
+    /// animation of its own with its head (`cast::crushing`). `turn` gets how the clips have
+    /// the head turned from its rest and says how much further it turns, both in the model's
+    /// space. `level` holds the head level under that as far as it still does, because its
+    /// hold straightens the back too, and the shoulders would jerk where it ends at once.
+    /// Nothing else turns the head then: no look and no lean.
+    pub(crate) fn turn_by<T: Transforms>(
+        &mut self,
+        turn: impl FnOnce(Quat) -> Quat,
+        (bone, ms): (&HeadBone, f64),
+        level: Hold,
+        transforms: &mut T,
+    ) {
+        let seconds = self.since(ms);
+        self.undo(bone, transforms);
+        (self.yaw, self.pitch) = (0.0, 0.0);
+        self.dropped = Vec3::ZERO;
+        let from = transforms.read(bone.node).map(|t| t.rotation);
+        if let Some((hold, shares)) = self.levels(level, seconds) {
+            self.set = bone.level(hold, shares, transforms);
+        }
+        let (Some(from), Some(stands)) = (from, bone.stands(transforms)) else {
+            return;
+        };
+        let rest = self.neck_takes(turn(stands), bone, transforms);
+        turn_under(transforms, &bone.above, bone.node, rest);
+        self.turned = transforms
+            .read(bone.node)
+            .map(|t| (t.rotation, from))
+            .filter(|(written, from)| written != from);
+    }
+
+    /// Goes on to `ms`. Gives back how long that is since the last frame (seconds).
+    fn since(&mut self, ms: f64) -> f32 {
+        let was = self.ms.replace(ms);
+        was.map_or(0.0, |was| ((ms - was) / 1000.0).clamp(0.0, 0.25)) as f32
+    }
+
+    /// How far `hold` holds the head level now, `seconds` after the last frame, and how far
+    /// its body is into a crouch (`HeadBone::level`). None where it does not.
+    fn levels(&mut self, hold: Hold, seconds: f32) -> Option<(Hold, (f32, f32))> {
+        if audit_off("head") {
+            return None;
+        }
+        let ease = |at: &mut f32, to: bool, over: f32| {
+            let step = seconds / over;
+            *at += (f32::from(u8::from(to)) - *at).clamp(-step, step);
+        };
+        ease(&mut self.let_go, !hold.alive || hold.down, LEVEL_FADE_S);
+        ease(&mut self.crouch, hold.crouched, CROUCH_EASE_S);
+        let share = hold.share * (1.0 - self.let_go);
+        (share > 0.0).then_some((hold, (share, self.crouch)))
+    }
+
+    /// Turns a hung head's neck its share of `turn` (`NECK_SHARE`). What is left of it is for
+    /// the head's node.
+    fn neck_takes<T: Transforms>(
+        &mut self,
+        turn: Quat,
+        bone: &HeadBone,
+        transforms: &mut T,
+    ) -> Quat {
+        let Some(at) = bone.neck else {
+            return turn;
+        };
+        let node = bone.above[at];
+        let share = Quat::IDENTITY.slerp(turn, NECK_SHARE);
+        let from = transforms.read(node).map(|t| t.rotation);
+        turn_under(transforms, &bone.above[..at], node, share);
+        self.necked = from
+            .zip(transforms.read(node).map(|t| t.rotation))
+            .map(|(from, written)| (written, from));
+        turn * share.inverse()
+    }
+
     /// Restores the transforms this `Head` wrote on the previous frame when no
     /// pose has overwritten them since. Called before `cast::at_rest` and clip
     /// posing so `Animator::pose_over` blends from the posed node rather than
@@ -1046,10 +1130,7 @@ impl Head {
         bone: &HeadBone,
         transforms: &mut T,
     ) {
-        let seconds = self
-            .ms
-            .map_or(0.0, |was| ((ms - was) / 1000.0).clamp(0.0, 0.25)) as f32;
-        self.ms = Some(ms);
+        let seconds = self.since(ms);
         self.undo(bone, transforms);
         // The cheek weld turns and moves the neck of a head model hung on
         // its body (`HeadBone::neck`). A body whose head is part of its own
@@ -1074,16 +1155,7 @@ impl Head {
         };
         (self.yaw, self.pitch) =
             turned_toward_2d((self.yaw, self.pitch), (yaw, pitch), speed, seconds);
-        let ease = |at: &mut f32, to: bool, over: f32| {
-            let step = seconds / over;
-            *at += (f32::from(u8::from(to)) - *at).clamp(-step, step);
-        };
-        let level = level.filter(|_| !audit_off("head")).and_then(|hold| {
-            ease(&mut self.let_go, !hold.alive || hold.down, LEVEL_FADE_S);
-            ease(&mut self.crouch, hold.crouched, CROUCH_EASE_S);
-            let share = hold.share * (1.0 - self.let_go);
-            (share > 0.0).then_some((hold, (share, self.crouch)))
-        });
+        let level = level.and_then(|hold| self.levels(hold, seconds));
         let tilt = tilt.filter(|&(_, angle)| angle.abs() > 1e-4);
         let sight = sight.filter(|&(_, share, _)| share > 1e-4);
         // A raised gun holds the head model's own looking about near rest,
@@ -1120,19 +1192,7 @@ impl Head {
                 .cross(Vec3::Z)
                 .normalize_or(Vec3::X);
             let turn = Quat::from_axis_angle(side, pitch.to_radians()) * turned;
-            let rest = match bone.neck {
-                Some(at) => {
-                    let node = bone.above[at];
-                    let share = Quat::IDENTITY.slerp(turn, NECK_SHARE);
-                    let from = transforms.read(node).map(|t| t.rotation);
-                    turn_under(transforms, &bone.above[..at], node, share);
-                    self.necked = from
-                        .zip(transforms.read(node).map(|t| t.rotation))
-                        .map(|(from, written)| (written, from));
-                    turn * share.inverse()
-                }
-                None => turn,
-            };
+            let rest = self.neck_takes(turn, bone, transforms);
             turn_under(transforms, &bone.above, entity, rest);
         }
         if let Some((point, share, Some((weld, back, seat)))) = sight

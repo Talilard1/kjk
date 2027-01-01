@@ -120,6 +120,14 @@ impl Clip {
         self.0.duration().as_secs_f64()
     }
 
+    /// The sample rate and the stereo frames (`[left, right]`), as
+    /// `from_stereo` takes them (a sound file of the player's own that the
+    /// game trims before it plays).
+    pub fn stereo(&self) -> (u32, Vec<[f32; 2]>) {
+        let frames = self.0.frames.iter().map(|frame| [frame.left, frame.right]);
+        (self.0.sample_rate, frames.collect())
+    }
+
     /// Approximate heap bytes of decoded stereo `f32` PCM frames.
     pub fn decoded_bytes(&self) -> usize {
         self.0.frames.len() * 8

@@ -55,6 +55,7 @@
 //! different animations (the only time the look uses it). Each distinct
 //! body model is lined up with JA's skeleton once and kept for the run.
 
+mod crushing;
 mod droid;
 mod gun_hands;
 
@@ -1532,6 +1533,16 @@ pub struct Figure {
     weight: crate::fp_weight::Weight,
     /// How it leans as it walks and runs out of a fight (`gait_lean`).
     gait_lean: crate::gait_lean::GaitLean,
+    /// How far its legs walk while it casts Force Crush (`crushing`).
+    crush_walks: crushing::Walks,
+    /// What its right hand has to do with a weapon then.
+    crush_weapon: crushing::Weapon,
+    /// How long a cast of Force Crush is that it plays, and how high it can be lifted.
+    crush_lasts: crushing::Lasts,
+    /// How its own eyes last saw its hand cast Force Crush (`crushing::Crush::own_arm`).
+    crush_hand: Option<crushing::OwnCast>,
+    /// How it was last drawn in the hold of Force Crush.
+    crushed: Option<crushing::Crushed>,
     /// How far its left hand is held out before its own eyes for a throw (0
     /// to 1, `grenade_off_hand`).
     throw_out: f32,
@@ -1993,6 +2004,11 @@ impl Figure {
             woman: false,
             weight: crate::fp_weight::Weight::default(),
             gait_lean: crate::gait_lean::GaitLean::default(),
+            crush_walks: crushing::Walks::default(),
+            crush_weapon: crushing::Weapon::default(),
+            crush_lasts: crushing::Lasts::default(),
+            crush_hand: None,
+            crushed: None,
             throw_out: 0.0,
             leapt_ms: None,
             grip: crate::fp_hands::Grip::default(),
@@ -6323,6 +6339,12 @@ impl Cast {
                     hiding_weapons,
                 )
             });
+            // One who casts Force Crush with its weapons put away leaves them there until
+            // the cast is over.
+            let casts = crushing::casts(&at, ms);
+            let looked = Some(id) == me && self.eye.is_some();
+            let waits = member.figure.crush_weapon.waits(casts, looked, ms);
+            let armed = armed && (member.figure.readied || !waits);
             let reach = reach
                 .get(&id)
                 .filter(|_| !self.rig.quirks)
@@ -6705,10 +6727,31 @@ impl Cast {
                     self.grenade_shown = member.figure.grenade_shown.map(|seen| (id, seen));
                 }
             }
+            // What Force Crush throws down goes on in its animation until its legs are broken, and
+            // falls as a ragdoll only from then on (`crushing`).
+            let fell = (blasted.map(|at| at as f64)).or(member.figure.died().map(|at| at as f64));
+            let crushed = member.figure.crushed.filter(|_| falls && !still);
+            let goes_on = crushed.and_then(|crushed| crushed.goes_on(fell?, ms));
+            let slammed = goes_on.and_then(|(moment, limp)| {
+                let Look::Retargeted { rig, acted, .. } = &member.body.look else {
+                    return None;
+                };
+                let (_, clip) = acted.iter().find(|(clip, _)| *clip == acting::CRUSHED)?;
+                let joints = (&member.body.nodes[..], &**rig);
+                let root = member.body.root;
+                let mirrored = crushing::slams(clip, moment, transforms, joints, root);
+                Some((limp, mirrored))
+            });
             if falls
                 && !still
-                && let Some(one) =
-                    as_drawn_dead(&self.rig, (id, member), (at, blasted), moved, transforms)
+                && slammed.is_none_or(|(limp, _)| ms >= limp)
+                && let Some(one) = as_drawn_dead(
+                    &self.rig,
+                    (id, member),
+                    (at, blasted, slammed),
+                    moved,
+                    transforms,
+                )
             {
                 dying.push(one);
             }
@@ -7246,6 +7289,14 @@ impl Placing<'_> {
             member.figure.eye_turn = stage.eye_turn;
         }
         member.figure.looked = eye.is_some();
+        // Whoever Force Crush catches rises as high as the room lets it.
+        if member.figure.crush_lasts.wants_room(at, self.ms) {
+            let [from, to] = crushing::LOOKS_UP_M;
+            let over = |high: f32| (soles + Vec3::Z * high).to_array();
+            let met = (stage.level).line(stage.states, over(from), over(to));
+            let clear = if met.start_solid { 0.0 } else { met.fraction };
+            (member.figure.crush_lasts).has_room(from + (to - from) * clear);
+        }
         self.posed = place(
             member,
             at,
@@ -7475,11 +7526,13 @@ fn dying_in_place(at: &Blended) -> bool {
 
 /// A character dead at `at` as drawn this frame, for its ragdoll: the root
 /// and pose its death animation put it in (a retarget having `moved` its
-/// root node by an offset), when it died, how long the animation lasts.
+/// root node by an offset), when it died, how long the animation lasts. One
+/// that Force Crush `slammed` onto its feet is limp from that time on (ms), and has broken legs
+/// (`Dying::slammed`).
 fn as_drawn_dead(
     rig: &Rig,
     (id, member): (SimId, &Member),
-    (at, blasted): (Blended, Option<u64>),
+    (at, blasted, slammed): (Blended, Option<u64>, Option<(f64, bool)>),
     moved: Option<(usize, Vec3)>,
     transforms: &Query<&mut Transform>,
 ) -> Option<Dying> {
@@ -7511,14 +7564,21 @@ fn as_drawn_dead(
         Some(blasted) => (blasted as i64, Some(BLASTED_MS)),
         None => (member.figure.died()?, length_ms),
     };
+    // The pose of one that Force Crush slammed onto its feet is not that of a death animation
+    // (`crushing::slams`).
+    let (died_ms, length_ms, lengths) = match slammed {
+        Some((limp, _)) => (limp, Some(BLASTED_MS), Lengths::Drawn { thrown: &[] }),
+        None => (died_ms as f64, length_ms, lengths),
+    };
     Some(Dying {
         id,
         pose: ragdolls::drawn_pose(&doll.rest, &member.body.nodes, transforms, lengths),
         doll,
         root: ragdoll::Frame::new(root.translation, root.rotation),
         at,
-        died_ms: died_ms as f64,
+        died_ms,
         length_ms,
+        slammed: slammed.map(|(_, mirrored)| mirrored),
     })
 }
 
@@ -10750,6 +10810,18 @@ fn place<T: Transforms>(
                     ),
                 )
                 .collect();
+            // Force Crush, as the caster and as the victim.
+            figure.crush_lasts.follow(acting);
+            let mut crush = crushing::Crush::of(
+                &mut shows_shown,
+                eye.is_some(),
+                body.root,
+                (armed, figure.equipped, body.head.is_some()),
+                (&mut figure.crush_weapon, figure.crush_lasts),
+            );
+            if let Some(crushed) = crush.crushed(ms) {
+                figure.crushed = Some(crushed);
+            }
             // A script's clip that does not stand (a fall, a kneel) lets the
             // feet go for as long as it shows, fading out too.
             let on_feet = on_feet
@@ -10908,6 +10980,9 @@ fn place<T: Transforms>(
                     }
                 }
             };
+            // The caster of Force Crush points its hand where it looks.
+            let aside = at.view[1] - facing_deg;
+            crush.follow(&mut figure.crush_walks, moving, aside, ms);
             if let Some(playing) = &mut body.playing {
                 let shown = shown.iter().map(|&(clip, at, _)| (clip.clip().clone(), at));
                 playing.extend(shown);
@@ -11259,6 +11334,9 @@ fn place<T: Transforms>(
                         figure.head.go_limp(bone, ms, transforms);
                         return;
                     }
+                    if crush.head(&mut figure.head, (bone, ms), level, transforms) {
+                        return;
+                    }
                     // Not the body looked through, whose eye hangs on its
                     // head and turns with the camera.
                     let root = transforms.read(body.root).map_or(soles, |t| t.translation);
@@ -11314,13 +11392,17 @@ fn place<T: Transforms>(
             // A body a bolt struck lately is posed in full too, so that it
             // flinches (`bolt_flinch`).
             let struck = !flinches.is_empty();
-            if whole && (world_held || (at.alive && !own && !thrown && !struck)) {
+            // The legs of one who walks as it casts are the JA pose's
+            // (`crushing`).
+            let clips_do = !own && !thrown && !struck && !crush.walks();
+            if whole && (world_held || (at.alive && clips_do)) {
                 // The JA pose comes back without easing from where it was
                 // before the clips took the body over.
                 figure.eased = Eased::default();
                 figure
                     .breath
                     .follow(acted, false, (ms, stance::phase(body.root)));
+                let below = crush.before(transforms, (&body.nodes, rig));
                 lay(
                     &mut (shown.into_iter())
                         .chain(throw.shown(acted, ms).filter(|_| clip_throws))
@@ -11328,6 +11410,7 @@ fn place<T: Transforms>(
                         .chain(punched.into_iter().flatten()),
                     transforms,
                 );
+                crush.after(below, transforms, (&body.nodes, rig));
                 lean_trunk((&body.nodes, rig), leant, to_model, transforms);
                 // Its clips have its arms, and its hands close round its guns there too.
                 figure.gun_hands.close_on(&body.nodes, transforms);
@@ -11376,17 +11459,38 @@ fn place<T: Transforms>(
             let mut touches = crate::grapple_view::in_model(touches, to_model, soles);
             // The hand held out for a Force power is kept in the view of
             // the body's own eyes, wherever JA's pose has it.
-            if let Some(eye) = eye.filter(|_| figure.casting > 1e-3) {
-                touches.push(asset_ja::rig::Touch {
+            let crushes = (figure.crush_hand.as_ref()).is_some_and(|hand| hand.lasts(ms));
+            if let Some(eye) = eye.filter(|_| figure.casting > 1e-3 || crushes) {
+                let out = figure.casting.min(1.0);
+                let place = to_model * (eyes(at, eye) - soles);
+                let axes = view_axes(at).map(|axis| to_model * axis);
+                let view = figure.eye_view;
+                let own = crush.own_arm(
+                    &mut figure.crush_hand,
+                    (place, axes, view),
+                    (out, ms),
+                    transforms,
+                    (&body.nodes, rig),
+                );
+                // A hand that crushes somebody goes as in the animation.
+                touches.push(own.unwrap_or(asset_ja::rig::Touch {
+                    side: Side::Left,
+                    target: Vec3::ZERO,
+                    weight: out,
                     window: Some(asset_ja::rig::Window {
-                        eye: to_model * (eyes(at, eye) - soles),
-                        axes: view_axes(at).map(|axis| to_model * axis),
-                        view: figure.eye_view,
+                        eye: place,
+                        axes,
+                        view,
                         near: CAST_NEAR_M,
                         bounds: CAST_WINDOW,
                     }),
-                    ..asset_ja::rig::Touch::at(Side::Left, Vec3::ZERO, figure.casting.min(1.0))
-                });
+                    hand: None,
+                    stretch: asset_ja::rig::Touch::STRETCHED,
+                    shrugs: asset_ja::rig::Touch::SHRUGS,
+                    shoulder: None,
+                    chest: 0.0,
+                    elbow: None,
+                }));
             }
             // A man standing still in JA's plain stance or its idle stands
             // square (`asset_ja::rig::Man`). JA's stance puts the weight on
@@ -11505,6 +11609,7 @@ fn place<T: Transforms>(
                 firing,
                 (ms, to_model),
             );
+            let below = crush.before(transforms, (&body.nodes, rig));
             lay(
                 &mut (shown.into_iter())
                     // Not on a body looked through, whose hand throws
@@ -11519,6 +11624,7 @@ fn place<T: Transforms>(
                     .chain(punched.into_iter().flatten()),
                 transforms,
             );
+            crush.after(below, transforms, (&body.nodes, rig));
             lean_trunk((&body.nodes, rig), leant, to_model, transforms);
             // The hands close round the guns in them (`gun_hands`). Before the eyes,
             // a hand of which that is not known closes as KOTOR's own ready stances
@@ -11535,6 +11641,12 @@ fn place<T: Transforms>(
                 );
             }
             figure.gun_hands.close_on(&body.nodes, transforms);
+            crush.own_hand(
+                &mut figure.crush_hand,
+                (figure.casting.min(1.0), ms),
+                transforms,
+                (&body.nodes, rig),
+            );
             // The fingers curl round a grenade held before the eyes: part
             // of the way from the open hand of the body's rest pose to the
             // fist that holds a weapon's grip (`GrenadeHeld::grip`). A

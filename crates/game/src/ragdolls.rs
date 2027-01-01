@@ -82,6 +82,10 @@ fn muscles(since_ms: f64, length_ms: f64) -> Muscles {
     }
 }
 
+/// How far the middle of a body may come from its place in the game as it topples over its broken
+/// legs (metres, across). It gets up at that place.
+const TOPPLES_M: f32 = 0.45;
+
 /// How hard a weapon's killing blow throws a body (N·s).
 fn blow(weapon: Option<Delivery>) -> f32 {
     match weapon {
@@ -853,6 +857,15 @@ pub struct Doll {
 }
 
 impl Doll {
+    /// The ragdoll of the same body whose legs Force Crush broke
+    /// (`Template::with_broken_legs`).
+    fn with_broken_legs(&self) -> Doll {
+        Doll {
+            template: Arc::new(self.template.with_broken_legs()),
+            rest: self.rest.clone(),
+        }
+    }
+
     /// Whether a fall places node `node` itself, as one of the ragdoll's
     /// parts or on one.
     pub fn places(&self, node: usize) -> bool {
@@ -899,6 +912,11 @@ pub struct Dying {
     /// When it died, and how long its death animation is if known (ms).
     pub died_ms: f64,
     pub length_ms: Option<f64>,
+    /// Whether Force Crush slammed it onto its feet and broke its legs
+    /// (`cast::crushing::slams`), and whether it broke them the other way
+    /// round (`crush::mirrored`). It falls as a ragdoll only a moment after
+    /// that, and `died_ms` is that moment.
+    pub slammed: Option<bool>,
 }
 
 /// Reusable scratch buffers for `ease_up`, avoiding per-frame allocations
@@ -1314,7 +1332,11 @@ impl Ragdolls {
             let since = ms - d.died_ms;
             let is_new = !self.falls.contains_key(&d.id);
             if is_new {
-                let template = d.doll.template.clone();
+                let doll = match d.slammed {
+                    Some(_) => Arc::new(d.doll.with_broken_legs()),
+                    None => d.doll.clone(),
+                };
+                let template = doll.template.clone();
                 let places = parts_at(&template, d.root, &d.pose);
                 let pelvis = places[0].translation;
                 let around = Around {
@@ -1328,6 +1350,11 @@ impl Ragdolls {
                 let id = self
                     .world
                     .spawn(template.clone(), &places, velocity, settled);
+                if let Some(mirrored) = d.slammed {
+                    let left = d.root.rotation * if mirrored { Vec3::X } else { -Vec3::X };
+                    let back = d.root.rotation * -Vec3::Y;
+                    self.world.drop_broken(id, [left, back]);
+                }
                 let mut pending = None;
                 let mut immediate = None;
                 if let Some(fighter) = &d.at.fighter {
@@ -1348,7 +1375,7 @@ impl Ragdolls {
                     d.id,
                     Fall {
                         id,
-                        doll: d.doll.clone(),
+                        doll,
                         died_ms: d.died_ms,
                         length_ms,
                         root: d.root,
@@ -1442,6 +1469,9 @@ impl Ragdolls {
 
             if let Some(fall) = self.falls.get(&d.id) {
                 let mut m = muscles(since, fall.length_ms);
+                if d.slammed.is_some() {
+                    m = Muscles::LIMP;
+                }
                 if fall.still && fall.pending_slice.is_none() && m == Muscles::LIMP {
                     continue;
                 }
@@ -1541,6 +1571,15 @@ impl Ragdolls {
         }
         for (around, z) in regather {
             self.gather((level, newest), around, z);
+        }
+
+        // One whom Force Crush slammed onto its feet topples over by itself, near the place
+        // where it is in the game.
+        for d in dying.iter().filter(|d| d.slammed.is_some()) {
+            if let Some(fall) = self.falls.get(&d.id) {
+                let place = crate::cast::soles(d.at.origin);
+                self.world.keep_near(fall.id, place, TOPPLES_M);
+            }
         }
 
         let seconds = self
