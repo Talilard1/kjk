@@ -635,7 +635,8 @@ impl<'a> Player<'a> {
         self.anims.insert(bone, self.timed_anim(timed, blend));
     }
 
-    fn frame(&self, bone: usize, frame: i32) -> Local {
+    /// `bone`'s local transform in a frame of JA's.
+    pub fn frame(&self, bone: usize, frame: i32) -> Local {
         let bones = self.gla.bones.len();
         let frame = usize::try_from(frame)
             .unwrap_or(0)
@@ -653,11 +654,17 @@ impl<'a> Player<'a> {
     /// blend lasts); the others follow their parent's animation on their
     /// own frames; a bone with neither stays at the identity.
     pub fn pose(&self, now_ms: f32) -> Vec<Local> {
+        self.pose_of(now_ms, &self.order)
+    }
+
+    /// `pose` for these `bones` alone, each of them after the one it hangs
+    /// from. The others stay at the identity.
+    pub fn pose_of(&self, now_ms: f32, bones: &[usize]) -> Vec<Local> {
         let count = self.gla.bones.len();
         let mut pose = vec![(Quat::IDENTITY, Vec3::ZERO); count];
         let mut states: Vec<Option<BoneState>> = vec![None; count];
         let mut mixed: Vec<Option<Mixed>> = vec![None; count];
-        for &bone in &self.order {
+        for &bone in bones {
             let inherited = self.parent(bone).and_then(|parent| states[parent]);
             let Some((state, local, mix)) = self.local(bone, now_ms, inherited) else {
                 continue;

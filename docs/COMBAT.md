@@ -1821,6 +1821,60 @@ after its last one (`aim_pose::OTHERS_HOLD_MS`). The sim's probes are `kjk sim p
 the view's are `kjk sim probes --only "aim pose"`, which need the game
 files.
 
+**How a person holds a gun (`fp_hands::Outside`, `asset_ja::act`,
+`asset_ja::trigger`).** The view draws these stances for a person who is
+seen from outside. They change no rule of the sim. A shot leaves from where
+the sim has the muzzle (`sim::hand_muzzle`).
+
+- **The body.** The feet of a person with a ready gun are on two places of
+  their own, with the left foot ahead. The knees are bent, and the hips and
+  the back lean toward the target. As soon as the person walks or runs, the
+  legs play the same animation as without a gun (`asset_ja::act`). A person
+  who fights with a melee weapon or with bare hands does not use these
+  stances.
+- **One pistol in one hand.** The pistol is beside the head and points 78°
+  up, at ease and in a fight. It comes down in front of the right shoulder
+  for a shot and while [Aim] is held, and it goes back up 0.7 seconds after
+  the last shot. The left arm swings in a walk and in a run. While the pistol points at something, the
+  left hand is a fist before the chest.
+- **Two pistols.** Both pistols are beside the head and point 65° up, at
+  the low ready and ready. They come down and go back up as one pistol
+  does. Both elbows are bent by the same amount, and the chest faces the
+  target.
+- **One pistol in both hands.** The chest is nearly square to the target.
+  The palm of the left hand closes the open side of the grip, and the
+  fingers of the left hand are over those of the right hand.
+- **A rifle, a bowcaster and a repeating blaster with a stock.** The end of
+  the stock is against the body at the low ready and ready. While [Aim] is
+  held, the stock is at the right collarbone, and the sight is before the
+  right eye. The left hand is in front of the magazine of a blaster carbine.
+  In a run, and at a woman's low ready, it is behind the magazine of a carbine
+  with a stock, because the arm does not reach further.
+- **A long gun without a stock.** These are the disruptor rifle and two of
+  the blaster carbines. The gun is against the right side of the chest. The
+  right elbow is behind the body, and the wrist is nearly straight. [Aim]
+  brings the gun up by 3 cm and does not put it to the shoulder.
+  The grip of the disruptor rifle stays as far ahead of the chest.
+- **The Heavy Repeating Blaster.** The gun stays under the right forearm.
+- **Women.** The arms of KOTOR's women are 6 cm shorter than those of its
+  men. A woman's gun and her left hand are nearer to her, so that her
+  elbows bend nearly as a man's do.
+- **Looking up and down.** The arms with a pistol follow a look 72° down and
+  75° up, and the barrel turns on from there to what is under the crosshair.
+  A long gun stops 30° below the level of the eyes
+  (`aim_pose::STEEPEST_BELOW_DEG`).
+
+The fingers close round the grip of each gun model by the shape of that
+model, and the first finger is at its trigger. The left hand closes round a
+long gun in the same way. This is worked out once for each body, hand and
+gun on another thread (`cast::gun_hands`). It is the same in first person.
+
+In first person a gun also reacts late when its holder starts, stops, jumps,
+lands and turns (`fp_weight`). It moves up and down in time with the steps
+of the walk and the run. Both fade out as [Aim] brings the gun to the eye,
+so the sights stay still. The probes are `kjk sim probes --only "first
+person weight"` and `kjk sim probes --only "aim pose"`.
+
 **Bloom and kick (`sim::combat::bloom`, the rulebook's Weapons: Bloom
 and Kick).** A player's blaster (or a body a seat drives) grows less
 accurate as its trigger stays held: each shot adds its weapon's bloom to

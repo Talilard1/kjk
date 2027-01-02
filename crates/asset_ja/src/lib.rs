@@ -22,12 +22,14 @@ use std::collections::BTreeMap;
 use asset_odyssey::model::{IDENTITY, MeshIr, ModelIr, NodeIr, SkinIr};
 use fmt_ja::ghoul2::{Gla, Glm, SURFACE_BOLT, SURFACE_OFF};
 
+pub mod act;
 pub mod angles;
 mod bolt;
 pub mod events;
 pub mod fx;
 pub mod g2;
 pub mod grapple;
+mod hand;
 pub mod level;
 pub mod level_collision;
 pub mod level_rooms;
@@ -38,6 +40,7 @@ mod playback;
 pub mod rig;
 mod rules;
 pub mod sky;
+pub mod trigger;
 
 pub use bolt::{Bolt, blade_tags, bolt};
 pub use playback::{chain, playback};

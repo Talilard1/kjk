@@ -1554,6 +1554,7 @@ fn load_ja(
             hands: [None, None],
             sabers: sabers.clone(),
             events: Arc::new(asset_ja::events::Events::default()),
+            acting: std::sync::OnceLock::new(),
         };
         let blade_textures = weapons::procedural_blade_textures();
         let mut fx_textures = BTreeMap::new();
@@ -1615,6 +1616,7 @@ fn load_ja(
         hands: ["*r_hand", "*l_hand"].map(|tag| asset_ja::bolt(glm, tag)),
         sabers: sabers.clone(),
         events: Arc::new(events),
+        acting: std::sync::OnceLock::new(),
     };
     // Unified procedural saber blade, core, and swing-trail textures so JA
     // and JA-free sessions render the exact same artifact-free lightsabers.

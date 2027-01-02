@@ -997,6 +997,7 @@ fn reach_and_aim() -> Result<String, String> {
         upright: Vec3::Z,
         support: None,
         support_way: asset_ja::rig::SupportWay::Under,
+        support_behind: None,
         support_free: 0.0,
         butt: None,
         elbow: None,

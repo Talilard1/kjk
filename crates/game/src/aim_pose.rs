@@ -71,7 +71,7 @@ pub(crate) const NEAREST_SIGHT: f32 = 1.0 / UNIT;
 /// body drawn in it. Stopped on such a box a metre or two out, the barrel
 /// swung toward a point beside the head and stood up like a horn. The
 /// point is never nearer than `NEAREST_SIGHT` along the line. With the
-/// camera looking steeply down, the guns aim further out and higher than
+/// camera looking steeply down, a long gun aims further out and higher than
 /// the crosshair's point (`held_aim`).
 pub(crate) fn sighted(
     (level, states): (&sim::Level, Option<&[u8]>),
@@ -106,11 +106,7 @@ pub(crate) fn sighted(
             )
     });
     let along = (Vec3::from_array(met.end) / UNIT - from).dot(forward);
-    held_aim(
-        from + forward * along.max(NEAREST_SIGHT),
-        (from, Vec3::from_array(player.origin)),
-        forward,
-    )
+    from + forward * along.max(NEAREST_SIGHT)
 }
 
 /// The nearest (units, 2 metres) a sighted point stands ahead of the
@@ -136,7 +132,10 @@ pub(crate) const STEEPEST_BELOW_DEG: f32 = 30.0;
 /// of `from`, the start of the crosshair's line. The bolts still fly to the
 /// crosshair's point. Only the barrels aim elsewhere, and only while the
 /// camera looks steeply down.
-fn held_aim(point: Vec3, (from, origin): (Vec3, Vec3), forward: Vec3) -> Vec3 {
+///
+/// A pistol does without it, because the arms that hold it follow a look down to the floor
+/// (`fp_hands::PISTOL_ARMS_PITCH`).
+pub(crate) fn held_aim(point: Vec3, (from, origin): (Vec3, Vec3), forward: Vec3) -> Vec3 {
     let level = (forward * Vec3::new(1.0, 1.0, 0.0)).normalize_or_zero();
     let ahead = (point - origin).dot(level);
     let point = point + level * (LEAST_AHEAD - ahead).max(0.0);
@@ -272,8 +271,8 @@ const PAIR: &[(&str, [f32; 3])] = &[
 ];
 /// A rifle: the arms are turned toward the shoulder here, and the rifle's
 /// stock is then placed in the shoulder (`asset_ja::rig::Aim::butt`): on
-/// Carth's body the middle of its rear end stands 12 cm in front of the
-/// shoulder joint, 1 cm above it and 4.5 cm nearer the body's middle
+/// Carth's body the middle of its rear end stands 11 cm in front of the
+/// shoulder joint, 5 cm above it and 7 cm nearer the body's middle
 /// (`recoil::posed`, `raised_rifle_at_shoulder`). The right elbow is bent
 /// and hangs down. The chest turns the right side back, so the rifle lies
 /// along the body. The left hand reaches under the barrel on its own
@@ -300,8 +299,9 @@ pub(crate) fn head_tilt_deg(wield: Wield) -> f32 {
 /// where the head hangs on the neck (`weld_turn`). The head then still
 /// looks at the point the gun aims at. A character with a pistol or a pair
 /// does not bow its head.
-pub(crate) fn cheek_weld_deg(wield: Wield) -> Option<[f32; 2]> {
+pub(crate) fn cheek_weld_deg(wield: Wield, woman: bool) -> Option<[f32; 2]> {
     match wield {
+        Wield::Rifle if woman => Some(WOMAN_WELD_DEG),
         Wield::Rifle => Some(RIFLE_WELD_DEG),
         Wield::Pistol | Wield::Pair => None,
     }
@@ -309,7 +309,9 @@ pub(crate) fn cheek_weld_deg(wield: Wield) -> Option<[f32; 2]> {
 
 /// A rifle's cheek weld (`cheek_weld_deg`): the lean toward the gun side
 /// and the bow forward (degrees).
-const RIFLE_WELD_DEG: [f32; 2] = [24.0, 15.0];
+const RIFLE_WELD_DEG: [f32; 2] = [11.0, 8.0];
+/// The same for a woman, whose head hangs higher over her shoulders.
+const WOMAN_WELD_DEG: [f32; 2] = [12.0, 10.0];
 
 /// The lowest point of a head model's face, in the space of its face node
 /// (`face`, an index of `ir`'s nodes) at rest: the lowest point of the
@@ -357,7 +359,7 @@ pub(crate) fn jaw_of(ir: &asset_odyssey::model::ModelIr, face: usize) -> Option<
 const JAW_OVER_SEAT: f32 = 0.009;
 /// The furthest (metres) a head comes down onto a rifle's stock past the
 /// cheek weld's turn (`cheek_drop`).
-const CHEEK_DROP_MOST: f32 = 0.06;
+const CHEEK_DROP_MOST: f32 = 0.015;
 
 /// How far (metres) a head comes down past the cheek weld's turn so its
 /// cheek rests on a rifle's stock, its jaw standing `over` (metres) over

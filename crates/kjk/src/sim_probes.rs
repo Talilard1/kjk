@@ -251,6 +251,7 @@ const GROUPS: &[Group] = &[
     ("bolt hits", kjk_game::bolt_hits::probes),
     ("first person tuning", kjk_game::fp_tune::probes),
     ("first person guns", kjk_game::fp_hands::probes),
+    ("first person weight", kjk_game::fp_weight::probes),
     ("first person poses", kjk_game::fp_pose_probes::probes),
     ("part blends", kjk_game::aim_pose_probes::blend_probes),
     ("holster key", kjk_game::holster_view::probes),

@@ -1240,6 +1240,9 @@ const NARROW: (f32, f32) = (0.035, 0.25);
 /// How far each elbow comes in toward the spine (metres), never nearer it
 /// than the second.
 const ELBOW_IN: (f32, f32) = (0.035, 0.13);
+/// How much of that is left while she holds a gun (a share). All of it would turn each of
+/// her elbows by 14° to 20° away from where a man has his.
+const TUCKS_WITH_GUN: f32 = 0.35;
 /// The most the arm turns about its shoulder-wrist line to tuck the elbow
 /// (radians): past it the forearm's roll against the hand shows.
 const ELBOW_TURN_MOST: f32 = 0.35;
@@ -1520,8 +1523,8 @@ impl<'a> Retargeter<'a> {
     /// A woman's elbows turned in toward the spine (`ELBOW_IN`) about each
     /// arm's shoulder-wrist line, so the wrist and the hand stay: the arms'
     /// turns (globals).
-    fn tucked(&self, globals: &[Frame]) -> Vec<(usize, Quat)> {
-        let woman = self.woman.filter(|_| !audit_off("female"));
+    fn tucked(&self, globals: &[Frame], ours: f32) -> Vec<(usize, Quat)> {
+        let woman = self.woman.filter(|_| ours > 0.0 && !audit_off("female"));
         let (Some(woman), Some(arms)) = (woman, self.arms) else {
             return Vec::new();
         };
@@ -1549,7 +1552,8 @@ impl<'a> Retargeter<'a> {
                 // elbow points away from the spine (which way is in flips).
                 let wanted = (inward.length() - ELBOW_IN.1).clamp(0.0, ELBOW_IN.0)
                     * smooth(0.01, 0.05, reach)
-                    * smooth(-0.9, -0.3, cos);
+                    * smooth(-0.9, -0.3, cos)
+                    * ours;
                 let step = (wanted / reach).min(apart.abs()).min(ELBOW_TURN_MOST);
                 let turn = Quat::from_axis_angle(line, step * apart.signum());
                 Some([
@@ -1592,6 +1596,11 @@ impl<'a> Retargeter<'a> {
     /// travels, and how far its hands reach, for each metre of JA's.
     pub fn scale(&self) -> f32 {
         self.scale
+    }
+
+    /// Whether the body is on KOTOR's female skeleton (`Woman`).
+    pub fn is_woman(&self) -> bool {
+        self.woman.is_some()
     }
 
     /// Where the KOTOR nodes `names` stand (model space, metres) at key
@@ -1675,7 +1684,17 @@ impl<'a> Retargeter<'a> {
             let floor = Vec3::Z * crate::ORIGIN_HEIGHT;
             TURN * (finals[b].point(ja.base(b)) + floor - ja.base(b)) * scale
         }) + ground;
-        let plan = k.plan(ja, finals, (grips, in_fist), &self.hold);
+        let mut plan = k.plan(ja, finals, (grips, in_fist), &self.hold);
+        // The guns lie in the hands where the fingers go round them (`Eased::seat`).
+        let seats: Vec<(usize, Vec3)> = (self.arms.iter())
+            .flat_map(|arms| [Some(arms.weapon), arms.left_weapon])
+            .zip(eased.seats)
+            .filter_map(|(node, seat)| Some((node?, seat)))
+            .collect();
+        for &(node, seat) in &seats {
+            plan[node].local.position += seat;
+        }
+        let plan = plan;
         let update = |posing: &mut Posing| posing.update(k, &plan, root);
         let mut posing = Posing::new(k, &plan, root, travel);
         // JA's pelvis turns about the hip joints; KOTOR's `pelvis_g` sits 13
@@ -2092,11 +2111,31 @@ impl<'a> Retargeter<'a> {
             if let (true, Side::Right, Some(support), Some(left)) =
                 (lone && keeps > 0.0, aim.side, aim.support, arms.left)
             {
-                let wanted = carried_back(&posing.globals, arms, left.0, (aim, support));
+                // A man's left shoulder comes forward to the gun after this.
+                let comes = aim.support_behind.is_some() && self.woman.is_none();
+                let shoulder = comes
+                    .then(|| left_shoulder_on_gun((&k.rest, &posing.globals), arms, 1.0))
+                    .flatten()
+                    .map(|(collar, turned)| {
+                        let (was, joint) = (posing.globals[collar], posing.globals[left.0[0]]);
+                        let from = was.rotation.inverse() * (joint.position - was.position);
+                        was.position + turned * from
+                    });
+                let was = eased.support.back;
+                let wanted = carried_back(
+                    &posing.globals,
+                    arms,
+                    (left.0, shoulder),
+                    (aim, support),
+                    was,
+                );
+                // A hand goes round a magazine while the gun kicks as well.
+                let passes = (aim.support_behind.zip(wanted))
+                    .is_some_and(|(behind, wanted)| (was > behind.room) != (wanted > behind.room));
                 let kicked = [aim.kick.0, aim.kick.1, aim.shoulder, aim.chest]
                     .iter()
                     .any(|part| part.abs() > 1e-4);
-                let back = eased.support.follow(wanted, kicked, ms);
+                let back = eased.support.follow(wanted, kicked && !passes, ms);
                 let support = carried_support((aim, support), back);
                 for (node, turn) in support_turns(&posing.globals, arms, left, (aim, support), true)
                 {
@@ -2111,10 +2150,66 @@ impl<'a> Retargeter<'a> {
             }
         }
         // A woman's elbows nearer her body, the wrists where they were.
-        for turn in self.tucked(&posing.globals) {
+        let guns = (aims.iter().map(|aim| aim.weight)).fold(0.0, f32::max);
+        let tucks = 1.0 - (1.0 - TUCKS_WITH_GUN) * guns.clamp(0.0, 1.0);
+        for turn in self.tucked(&posing.globals, tucks) {
             posing.turn(turn);
         }
         update(&mut posing);
+        // The arms of a long gun seen from outside are rolled about their own lengths as people's
+        // are (`rolled_arm`). An arm on its way to a holster takes back the roll of its animation.
+        // With a pistol the arms are nearer to the animation under them, and their sleeves are
+        // smoother without it.
+        // Before that a man's left shoulder comes forward to the gun (`LEFT_SHOULDER_ON_GUN`), and
+        // the arm bends again to where the hand holds the gun.
+        if let Some(arms) = &self.arms {
+            let on_long_gun = |side: Side| {
+                (aims.iter())
+                    .filter(|aim| aim.view.is_none() && aim.support.is_some())
+                    .filter(|aim| aim.support_way != SupportWay::Beside)
+                    .map(|aim| {
+                        let on_gun = if aim.side == side {
+                            1.0
+                        } else {
+                            1.0 - aim.support_free.clamp(0.0, 1.0)
+                        };
+                        let stowed = aim.stow.map_or(0.0, |stow| stow.share.clamp(0.0, 1.0));
+                        aim.weight.clamp(0.0, 1.0) * on_gun * (1.0 - stowed)
+                    })
+                    .fold(0.0, f32::max)
+            };
+            let left = on_long_gun(Side::Left);
+            if self.woman.is_none()
+                && let Some(([upper, fore, hand], _)) = arms.left
+                && let Some(turn) = left_shoulder_on_gun((&k.rest, &posing.globals), arms, left)
+            {
+                let globals = &posing.globals;
+                let held = globals[hand];
+                let elbow = globals[fore].position;
+                posing.turn(turn);
+                update(&mut posing);
+                let globals = &posing.globals;
+                let middle = (globals[upper].position + held.position) / 2.0;
+                let bent = bend_toward(
+                    globals,
+                    [upper, fore],
+                    (globals[hand].position, held.position),
+                    (Vec3::NEG_Z, Some((elbow - middle, 1.0))),
+                );
+                for turn in bent.into_iter().flatten() {
+                    posing.turn(turn);
+                }
+                posing.turn((hand, held.rotation));
+                update(&mut posing);
+            }
+            for side in [Side::Right, Side::Left] {
+                let share = on_long_gun(side);
+                for turn in rolled_arm((&k.rest, &posing.globals), arms, side, share) {
+                    posing.turn(turn);
+                }
+            }
+            update(&mut posing);
+        }
         // Last, each touching hand onto its place: the collar turned
         // toward it where the arm alone falls short (`reach_collar`), then
         // the upper arm and forearm bent so the wrist goes `weight` of the
@@ -2191,13 +2286,18 @@ impl<'a> Retargeter<'a> {
             .iter()
             .map(|&b| TURN * (finals[b].point(ja.base(b)) + floor) + ground)
             .collect();
+        // The weapon nodes without a hilt stand where the guns lie in the hands.
+        let seated = (seats.iter().copied())
+            .filter(|(node, _)| grips.iter().all(|grip| grip.weapon != *node));
         let weapons = grips
             .iter()
             .map(|grip| {
                 let local = parent_of(grip.weapon).inverse().then(globals[grip.weapon]);
                 let moved = local.position - k.local[grip.weapon].position;
-                (grip.weapon, moved / kotor.animation_scale.max(f32::EPSILON))
+                (grip.weapon, moved)
             })
+            .chain(seated)
+            .map(|(node, moved)| (node, moved / kotor.animation_scale.max(f32::EPSILON)))
             .collect();
         (
             Posed {
@@ -2682,6 +2782,18 @@ impl ViewFrame {
     }
 }
 
+/// Where the support hand holds a gun behind its magazine (`Aim::support_behind`), in the gun's
+/// own space (metres).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BehindMagazine {
+    /// The way there from the place in front of the magazine (`Aim::support`).
+    pub way: Vec3,
+    /// How far back along the barrel the hand may come before it is at the magazine.
+    pub room: f32,
+    /// How far down the hand goes to pass under the magazine.
+    pub under: Vec3,
+}
+
 /// A gun held up and aimed (`Retargeter::pose`), taken `weight` of the way
 /// from the pose as JA has it: its arm's hand (`side`) turned so the barrel runs
 /// from the muzzle to `target` (KOTOR model space), kicked up by `kick.0`
@@ -2714,6 +2826,9 @@ pub struct Aim {
     /// How the support hand holds the gun at `support`: under it, as a
     /// rifle's foregrip is held, or beside a pistol's grip.
     pub support_way: SupportWay,
+    /// For a gun with a magazine behind `support`: where the support hand holds the gun when its
+    /// arm does not reach in front of the magazine (`carried_back`).
+    pub support_behind: Option<BehindMagazine>,
     /// How far the support hand has let go of the gun (0 to 1). At 0 it
     /// holds the gun at `support`. At 1 the left arm is as the pose has
     /// it. A body looked through its own eyes lets go so while it holds
@@ -2776,6 +2891,9 @@ pub enum SupportWay {
     /// and close round its far side.
     #[default]
     Under,
+    /// The same on a body seen from outside. The fingers run further across the gun there and
+    /// less forward, so all four of them reach round it side by side.
+    UnderAcross,
     /// Beside a pistol's grip, as a pistol held in both hands is held. The
     /// palm lies against the left side of the grip, over the fingers of the
     /// hand that grips it. The hand runs forward along the gun and 37° down,
@@ -2788,10 +2906,11 @@ impl SupportWay {
     /// The way the support hand runs from its wrist to its knuckles, and
     /// the way its palm faces, for a gun whose barrel and up are `barrel`
     /// and `up` (unit). The gun's right is `barrel` crossed with `up`.
-    fn hand(self, barrel: Vec3, up: Vec3) -> (Vec3, Vec3) {
+    pub fn hand(self, barrel: Vec3, up: Vec3) -> (Vec3, Vec3) {
         let right = barrel.cross(up);
         match self {
-            SupportWay::Under => (barrel * 0.5 + right * 0.85, up),
+            SupportWay::Under => (barrel * 0.72 + right * 0.70, up),
+            SupportWay::UnderAcross => (barrel * 0.45 + right * 0.89, up),
             SupportWay::Beside => (barrel * 0.8 - up * 0.6, right),
         }
     }
@@ -2840,6 +2959,9 @@ struct AimArms {
     left_thumb: Option<usize>,
     /// The right and the left collar bone.
     collars: [Option<usize>; 2],
+    /// The lower part of the right and of the left upper arm (`rbicepl_g`), which only
+    /// people have.
+    lower_uppers: [Option<usize>; 2],
     /// The chest bone (`torsoupr_g`).
     chest: Option<usize>,
     /// Where the node the head hangs from (`headhook`) stands from the
@@ -2889,6 +3011,7 @@ impl AimArms {
             left_weapon: k.node("lhand"),
             left_thumb: k.node("lthumbb_g"),
             collars: ["rcollar_g", "lcollar_g"].map(|name| k.node(name)),
+            lower_uppers: ["rbicepl_g", "lbicepl_g"].map(|name| k.node(name)),
             chest: k.node("torsoupr_g"),
             head: k
                 .node("headhook")
@@ -2990,10 +3113,11 @@ fn chest_bow(globals: &[Frame], arms: &AimArms, aim: &Aim) -> Option<(usize, Qua
     Some((chest, (turn * globals[chest].rotation).normalize()))
 }
 
-/// Where a rifle's stock (`Aim::butt`) sits from the gun-side shoulder
-/// joint (metres): ahead along the aim (level), up, and toward the body's
-/// middle.
-pub const POCKET: [f32; 3] = [0.12, 0.01, 0.045];
+/// Where a rifle's stock (`Aim::butt`) sits from the gun-side shoulder joint (metres):
+/// ahead along the aim (level), up, and toward the body's middle. The stock then lies at
+/// the collarbone, and the sight is in front of the right eye. On a body seen from outside
+/// a man's shoulder comes 2 cm forward and 2.5 cm down first (`act::Stance::shoulder`).
+pub const POCKET: [f32; 3] = [0.04, 0.05, 0.085];
 
 /// Where the node the head hangs from (`headhook`) stands from the right
 /// shoulder joint at rest on Carth's body (`p_carthbb`), where `POCKET` was
@@ -3005,33 +3129,26 @@ pub const POCKET: [f32; 3] = [0.12, 0.01, 0.045];
 /// hold and a shot's turns do not move the pocket.
 const POCKET_FOR_HEAD: [f32; 2] = [0.0568, 0.1761];
 
-/// The nearest (metres) a gun's grip stands ahead of the gun-side shoulder
-/// joint while its stock is in the shoulder (`POCKET`). A gun whose rear end
-/// is less than `GRIP_NEAREST - POCKET[0]` (14.5 cm) behind its grip, as the
-/// blaster carbine's is (6.5 cm), is held that much further out, so the
-/// trigger arm is not folded up against the shoulder and its forearm stays
-/// out of the chest (`kjk_game::weapons::GunShape::seat`). The blaster
-/// rifle's grip stands 27.4 cm ahead, so it is not moved.
-pub const GRIP_NEAREST: f32 = 0.265;
+/// The nearest (metres) a gun's grip stands ahead of the gun-side shoulder joint while its
+/// stock is in the shoulder (`POCKET`). A gun whose rear end is less than `GRIP_NEAREST -
+/// POCKET[0]` (13.5 cm) behind its grip is held that much further out, so the trigger
+/// forearm stays out of the chest (`kjk_game::weapons::GunShape::seat`). A body seen from
+/// outside does not put a gun without a stock, such as the blaster carbine, to the shoulder
+/// at all.
+pub const GRIP_NEAREST: f32 = 0.175;
 
-/// How far (degrees) above the side pointing out from the body a rifle's
-/// trigger elbow swings while the rifle is raised to the shoulder, aimed
-/// level. Under 0 it swings below that side. At -50 the elbow points down
-/// and a little out, as a trained shooter tucks it. On Carth's body the
-/// upper arm then stands 41 degrees from hanging straight down, and the
-/// elbow 22 cm below the shoulder joint. The trigger wrist is bent 74
-/// degrees from its rest.
+/// How far (degrees) above the side pointing out from the body a rifle's trigger elbow
+/// swings while the rifle is raised to the shoulder, aimed level. Under 0 it swings below
+/// that side. At -50 the elbow points down and a little out, as a trained shooter tucks it.
+/// On Carth's body the upper arm then stands 41 degrees from hanging straight down, and the
+/// elbow 22 cm below the shoulder joint. The trigger wrist is bent 74 degrees from its
+/// rest.
 ///
-/// At 0 the elbow swings straight out to the side, and it sticks out from
-/// the body seen in third person. The upper arm then stands 80 degrees from
-/// hanging straight down, with the elbow 5 cm below the shoulder joint and
-/// the wrist bent 120 degrees. That keeps the forearm 2.8 cm outside the
-/// chest. With the elbow down, the blaster rifle's forearm lies against the
-/// chest and goes up to 4.4 cm into its surface. The blaster rifle's grip
-/// stands only 27 cm ahead of the shoulder joint, so the arm is folded
-/// tightly and has no room to clear the chest with the elbow down. At -70
-/// the forearm goes 7.3 cm in.
-const ELBOW_UP_DEG: f32 = -50.0;
+/// At 0 the elbow would swing straight out to the side and stick out from the body seen in
+/// third person. At -75 it points nearly straight down, and a little back (`ELBOW_BACK`).
+const ELBOW_UP_DEG: f32 = -75.0;
+/// How far back that elbow points as well (a share of the length of that way).
+const ELBOW_BACK: f32 = 0.2;
 /// How many degrees higher the elbow swings for each degree the aim goes
 /// down: the chest bows toward a low target and would bring the elbow down
 /// with it.
@@ -3187,10 +3304,11 @@ fn aim_turns(
     let steep = aim.view.map_or(0.0, ViewFrame::steep);
     let pole = butt
         .map(|(_, raised)| {
-            let pitch = direction.z.clamp(-1.0, 1.0).asin();
+            let pitch = direction.z.clamp(-1.0, 0.0).asin();
             let up = (ELBOW_UP_DEG.to_radians() - pitch * ELBOW_UP_PER_PITCH)
                 .clamp(-std::f32::consts::FRAC_PI_2, std::f32::consts::FRAC_PI_2);
-            (out * up.cos() + Vec3::Z * up.sin(), raised * aim.weight)
+            let way = out * up.cos() + Vec3::Z * up.sin() - level * ELBOW_BACK;
+            (way, raised * aim.weight)
         })
         .or_else(|| {
             let (angle, share) = aim.elbow?;
@@ -3271,8 +3389,9 @@ const CARRIED_SUPPORT_NEAREST: f32 = 0.12;
 fn carried_back(
     globals: &[Frame],
     arms: &AimArms,
-    left: [usize; 3],
+    (left, shoulder): ([usize; 3], Option<Vec3>),
     (aim, support): (&Aim, Vec3),
+    was: f32,
 ) -> Option<f32> {
     aim.ease
         .filter(|ease| ease.share > 0.0 && aim.view.is_none())?;
@@ -3281,7 +3400,12 @@ fn carried_back(
     if most <= 0.0 {
         return Some(0.0);
     }
-    let (shoulder, reach) = arm_reach(globals, left);
+    let (joint, mut reach) = arm_reach(globals, left);
+    let shoulder = shoulder.unwrap_or(joint);
+    // A hand behind a magazine only comes back in front of it with some room to spare.
+    if aim.support_behind.is_some_and(|behind| was > behind.room) {
+        reach -= BEHIND_MAGAZINE_KEEPS;
+    }
     let gun = globals[arms.weapon];
     // Closed-form ray-sphere intersection along `p(t) = gun.point(support) - dir * t`
     // for `t` in `[0, most]`: exact O(1) and finds interior reachable intervals too.
@@ -3306,8 +3430,15 @@ fn carried_back(
     } else {
         b.clamp(0.0, most)
     };
-    Some(back)
+    Some(match aim.support_behind {
+        Some(behind) if back > behind.room => back.max(-behind.way.dot(barrel)),
+        _ => back,
+    })
 }
+
+/// How much nearer (metres) than the arm is long a place in front of a magazine has to be before
+/// a support hand that is behind the magazine goes there, so that it does not go back and forth.
+const BEHIND_MAGAZINE_KEEPS: f32 = 0.01;
 
 /// Where the support hand holds a gun (its own space): the place
 /// `Aim::support` names, moved `back` metres along the barrel toward the
@@ -3316,7 +3447,17 @@ fn carried_back(
 fn carried_support((aim, support): (&Aim, Vec3), back: f32) -> Vec3 {
     let share = aim.ease.map_or(0.0, |ease| ease.share.clamp(0.0, 1.0));
     match aim.barrel.try_normalize() {
-        Some(barrel) if aim.view.is_none() => support - barrel * (back * share),
+        Some(barrel) if aim.view.is_none() => {
+            let back = back * share;
+            // On its way behind a magazine the hand goes under it.
+            let aside = aim.support_behind.map_or(Vec3::ZERO, |behind| {
+                let whole = (-behind.way.dot(barrel) - behind.room).max(f32::EPSILON);
+                let gone = ((back - behind.room) / whole).clamp(0.0, 1.0);
+                let under = behind.under * (gone * std::f32::consts::PI).sin();
+                behind.way.reject_from_normalized(barrel) * gone + under
+            });
+            support - barrel * back + aside
+        }
         _ => support,
     }
 }
@@ -3470,20 +3611,45 @@ fn reach_shift(
     // hand. A gun carried by a body seen from outside keeps its place, and
     // the support hand comes back along it instead (`carried_support`).
     let keeps = 1.0 - aim.support_free.clamp(0.0, 1.0);
+    let beside = aim.support_way == SupportWay::Beside;
     let support = aim
         .support
-        .filter(|_| aim.side == Side::Right && keeps > 0.0 && aim.view.is_some())
+        .filter(|_| aim.side == Side::Right && keeps > 0.0)
+        .filter(|_| aim.view.is_some() || beside)
         .zip(arms.left)
-        .map(|(support, (left, _))| {
+        .map(|(support, (left, fingers))| {
             let (shoulder, reach) = arm_reach(globals, left);
             let held = wrist + turn * (globals[weapon].point(support) - at);
-            (held, shoulder, reach + PALM_REACH_M)
+            if beside {
+                let gun = turn * globals[weapon].rotation;
+                let wrist = held - palm_beside(globals, (left, fingers), (aim, gun));
+                (wrist, shoulder, reach)
+            } else {
+                (held, shoulder, reach + PALM_REACH_M)
+            }
         });
     match support {
         Some(sup) if keeps < 1.0 => gun_only.lerp(solve(Some(sup)), keeps),
         Some(sup) => solve(Some(sup)),
         None => gun_only,
     }
+}
+
+/// From the wrist to the middle of the palm of the left arm `left` with the
+/// fingers `fingers`, as the hand lies on a pistol that is turned by `gun`
+/// (`SupportWay::Beside`).
+fn palm_beside(
+    globals: &[Frame],
+    (left, fingers): ([usize; 3], [[usize; 2]; 4]),
+    (aim, gun): (&Aim, Quat),
+) -> Vec3 {
+    let knuckles = (fingers.iter())
+        .map(|finger| globals[finger[0]].position)
+        .sum::<Vec3>()
+        / 4.0;
+    let long = knuckles.distance(globals[left[2]].position);
+    let (way, facing) = SupportWay::Beside.hand(gun * aim.barrel, gun * aim.up);
+    way.normalize_or_zero() * long * PALM.0 + facing.normalize_or_zero() * PALM.1
 }
 
 /// How far (radians) the collar of an arm that holds a gun up before the
@@ -3553,10 +3719,15 @@ fn hold_collars(
         .filter(|_| aim.side == Side::Right && aim.support_free < 1.0)
         .zip(arms.left)
         .zip(arms.collars[1]);
-    if let Some(((support, (left, _)), collar)) = support {
+    if let Some(((support, (left, fingers)), collar)) = support {
         let held = placed + turn * (globals[weapon].point(support) - at);
         let shoulder = globals[left[0]].position;
-        let wrist = held - (held - shoulder).normalize_or_zero() * PALM_REACH_M;
+        let wrist = match aim.support_way {
+            SupportWay::Beside => held - palm_beside(globals, (left, fingers), (aim, turn * gun)),
+            SupportWay::Under | SupportWay::UnderAcross => {
+                held - (held - shoulder).normalize_or_zero() * PALM_REACH_M
+            }
+        };
         let most = most * (1.0 - aim.support_free.clamp(0.0, 1.0));
         turns[1] = collar_toward(globals, [collar, left[0], left[1], left[2]], wrist, most);
     }
@@ -3605,7 +3776,7 @@ fn mirrored(globals: &[Frame], arms: &AimArms, (point, way): (Vec3, Vec3)) -> Op
 
 /// Where the palm's middle lies: a share of the way from the wrist to the
 /// knuckles, and out from the bones toward the palm's face (metres).
-const PALM: (f32, f32) = (0.5, 0.02);
+pub const PALM: (f32, f32) = (0.5, 0.02);
 /// The least finger curl (metres, tips off the line of the hand) that shows
 /// which way the palm faces.
 const CURL: f32 = 0.005;
@@ -3686,14 +3857,13 @@ fn support_turns(
             let steep = view.elbow_way(Side::Left);
             (view.down(), Some((steep, view.steep() * aim.weight)))
         }
-        // Seen from outside, a pistol held in both hands swings the support
-        // arm's elbow the way the gun arm's is swung (`Aim::elbow`),
-        // mirrored to the left: down, out to the left side and a little
-        // back. Without such a way, the support arm would keep the side its
-        // elbow had in the body's own pose. A body that stood with its left
-        // arm hanging behind its hip would then reach the pistol with the
-        // elbow behind its back and the forearm through its trunk. A rifle's fore-end is held under the gun, and the carry
-        // places that arm's elbow already.
+        // Seen from outside, a pistol held in both hands swings the support arm's elbow the
+        // way the gun arm's is swung (`Aim::elbow`), mirrored to the left: down, out to the
+        // left side and a little back. Without such a way, the support arm would keep the
+        // side its elbow had in the body's own pose. A body that stood with its left arm
+        // hanging behind its hip would then reach the pistol with the elbow behind its back
+        // and the forearm through its trunk. A rifle's fore-end is held under the gun, and
+        // the carry places that arm's elbow already.
         None => {
             let pole = (aim.support_way == SupportWay::Beside)
                 .then_some(aim.elbow)
@@ -3727,17 +3897,8 @@ fn support_turns(
                 wrist.distance(globals[fore].position),
             );
             let toward = pole.map_or(hang, |(way, _)| way);
-            let elbow = elbow_place(shoulder, at, lengths, toward);
-            let forearm = (at - elbow).normalize_or(way);
-            let given = way.normalize_or(forearm);
-            let bend = given.angle_between(forearm);
-            let most = SUPPORT_WRIST_MOST_DEG.to_radians();
-            if bend > most {
-                let share = (1.0 - most / bend) * aim.weight.clamp(0.0, 1.0);
-                given.lerp(forearm, share).normalize_or(given)
-            } else {
-                given
-            }
+            let forearm = at - elbow_place(shoulder, at, lengths, toward);
+            under_barrel(support_way(way, forearm, aim.weight), up, forearm)
         }
         _ => way,
     };
@@ -3772,6 +3933,53 @@ fn support_turns(
 /// outside (degrees between the forearm's line and the hand's,
 /// `support_turns`). A shooter's support wrist is canted about this far.
 const SUPPORT_WRIST_MOST_DEG: f32 = 35.0;
+
+/// The way that a pistol's support hand runs which is asked to run along `way`: toward the
+/// line of its `forearm`, as far as its wrist would bend too much otherwise
+/// (`SUPPORT_WRIST_MOST_DEG`), and `share` of that (0 to 1).
+pub(crate) fn support_way(way: Vec3, forearm: Vec3, share: f32) -> Vec3 {
+    let forearm = forearm.normalize_or(way);
+    let given = way.normalize_or(forearm);
+    let bend = given.angle_between(forearm);
+    let most = SUPPORT_WRIST_MOST_DEG.to_radians();
+    if bend <= most {
+        return given;
+    }
+    let share = (1.0 - most / bend) * share.clamp(0.0, 1.0);
+    given.lerp(forearm, share).normalize_or(given)
+}
+
+/// How far that wrist bends at most (degrees) so that the hand runs as far down as it has to
+/// (`under_barrel`).
+const SUPPORT_WRIST_LIMIT_DEG: f32 = 58.0;
+/// How far down from the barrel the support hand of a pistol runs at least (degrees,
+/// `under_barrel`). A man's runs 11° down and a woman's 8° down in the ready pose, and its
+/// fingers go round those of the other hand there. In the aiming pose the forearm comes up
+/// more steeply. A hand that ran level with the barrel there would have its wrist 2.4 cm
+/// lower than in the ready pose.
+const SUPPORT_RUNS_DOWN_DEG: f32 = 12.0;
+
+/// The way `way` of a pistol's support hand, brought down where it runs less far down from
+/// the barrel than `SUPPORT_RUNS_DOWN_DEG`. `up` is the pistol's up. The fingers of a hand
+/// that runs up do not go round those of the other one. With a look 45° up a woman's first
+/// finger would stand off the pistol like a hook.
+fn under_barrel(way: Vec3, up: Vec3, forearm: Vec3) -> Vec3 {
+    let (way, up) = (way.normalize_or_zero(), up.normalize_or(Vec3::Z));
+    let (sin, cos) = SUPPORT_RUNS_DOWN_DEG.to_radians().sin_cos();
+    if way.dot(up) <= -sin {
+        return way;
+    }
+    let level = way.reject_from(up).normalize_or(way);
+    let down = (level * cos - up * sin).normalize_or(way);
+    let forearm = forearm.normalize_or(way);
+    let most = SUPPORT_WRIST_LIMIT_DEG.to_radians();
+    let [now, then] = [way, down].map(|way| way.angle_between(forearm));
+    if then <= most {
+        return down;
+    }
+    let share = ((most - now) / (then - now)).clamp(0.0, 1.0);
+    way.lerp(down, share).normalize_or(way)
+}
 
 /// Where the elbow of an arm stands whose shoulder is at `shoulder` and
 /// whose wrist is at `wrist`: on the side of the line between them that
@@ -4028,6 +4236,8 @@ pub struct Eased {
     square: Square,
     /// Where the support hand holds a carried gun (`SupportPlace`).
     support: SupportPlace,
+    /// See `Eased::seat`.
+    seats: [Vec3; 2],
 }
 
 /// How a man stands over his feet while he stands square
@@ -4065,6 +4275,18 @@ impl Eased {
     /// `SQUARE_S`. A woman's body ignores it.
     pub fn stand_square(&mut self, wanted: bool) {
         self.stand(wanted.then_some(Posture::UPRIGHT));
+    }
+
+    /// How far the gun in the right hand and the one in the left hand lie from where KOTOR hangs
+    /// them, in the space of each hand's bone (metres). The weapon nodes of the next poses stand
+    /// there, so an aim brings the hand to where it holds the gun (`trigger::Hold::seat`).
+    pub fn seat(&mut self, seats: [Vec3; 2]) {
+        self.seats = seats;
+    }
+
+    /// Whether a gun lies off its place in a hand (`Eased::seat`).
+    pub fn seated(&self) -> bool {
+        self.seats.iter().any(|seat| *seat != Vec3::ZERO)
     }
 
     /// Asks a man's body to stand square in `posture` from the next pose
@@ -4256,6 +4478,120 @@ fn collar_toward(
     let share = angle / full.angle_between(Quat::IDENTITY).max(1e-4);
     let turn = Quat::IDENTITY.slerp(full, share.clamp(0.0, 1.0));
     Some((collar, (turn * globals[collar].rotation).normalize()))
+}
+
+/// Where a man's left shoulder joint is while that hand holds a long gun, from its place on
+/// the chest at rest: ahead and up (metres). One corner of the sleeves of KOTOR's men hangs
+/// half on the chest and half on the collar bone. It stays behind as the arm goes forward.
+/// Without this the shoulder has a hard, square corner from the front left and a white
+/// spike from behind. A woman's body has no such corner.
+const LEFT_SHOULDER_ON_GUN: [f32; 2] = [0.040, -0.026];
+
+/// The left collar bone turned so that the shoulder joint goes `share` (0 to 1) of the way to
+/// where `LEFT_SHOULDER_ON_GUN` has it. None where nothing is to be turned.
+fn left_shoulder_on_gun(
+    (rest, globals): (&[Frame], &[Frame]),
+    arms: &AimArms,
+    share: f32,
+) -> Option<(usize, Quat)> {
+    let (([upper, ..], _), collar, chest) = (arms.left?, arms.collars[1]?, arms.chest?);
+    if share <= 0.0 {
+        return None;
+    }
+    let [ahead, up] = LEFT_SHOULDER_ON_GUN;
+    let from_chest = rest[upper].position - rest[chest].position + Vec3::new(0.0, ahead, up);
+    let turned = globals[chest].rotation * rest[chest].rotation.inverse();
+    let pivot = globals[collar].position;
+    let to = globals[chest].position + turned * from_chest - pivot;
+    let arc = Quat::from_rotation_arc(
+        (globals[upper].position - pivot).try_normalize()?,
+        to.try_normalize()?,
+    );
+    let turn = Quat::IDENTITY.slerp(arc, share.min(1.0));
+    Some((collar, (turn * globals[collar].rotation).normalize()))
+}
+
+/// How far (degrees) an arm must be bent for its elbow to say how the arm is rolled: nothing of
+/// that below the first, and all of it from the second on (`rolled_arm`).
+const HINGED_FROM_DEG: [f32; 2] = [3.0, 12.0];
+/// How much of the upper arm's roll its lower part takes (a share), and how far at most (degrees).
+/// The shoulder takes the rest. In KOTOR's own clips the lower part takes from 11 to 40 degrees of
+/// it with a gun in the hands.
+const LOWER_UPPER_ROLLS: (f32, f32) = (0.6, 35.0);
+/// From where to where (degrees of the whole roll) the lower part leaves all of it to the shoulder
+/// again. An arm that points the opposite way of a hanging one could turn over there.
+const LOWER_UPPER_LEAVES_DEG: [f32; 2] = [90.0, 150.0];
+/// How much of the hand's roll the forearm takes along (a share), and how far at most
+/// (degrees), on the right and on the left. The left palm faces up under a long gun, so the
+/// left hand is rolled further. With the numbers of the right arm a thin corner of a man's
+/// black glove comes out through his cuff.
+const FOREARM_ROLLS: [(f32, f32); 2] = [(0.45, 40.0), (0.75, 75.0)];
+
+/// The turns (globals) that roll the arm of `side` about its own length, `share` (0 to 1)
+/// of the way, so that its elbow bends as KOTOR's own does. The elbow and the hand stay
+/// where they are.
+///
+/// Each part of an arm of KOTOR's people runs along -Z of its own space, and the elbow
+/// bends about the X axis of both parts. In all 166 clips of the male skeleton that axis is
+/// 10 degrees off in the middle. `two_bone` turns each part the shortest way and leaves its
+/// roll behind. As an elbow swings down from the side, its hinge would be up to 75 degrees
+/// off, and the sleeve would be wrung at the shoulder and at the elbow.
+///
+/// The upper arm's roll goes to the shoulder and to the lower part of the upper arm
+/// (`LOWER_UPPER_ROLLS`), and the forearm takes a part of the hand's roll along
+/// (`FOREARM_ROLLS`). A body without a lower part of its upper arms, such as a droid's,
+/// stays as it is.
+fn rolled_arm(
+    (rest, globals): (&[Frame], &[Frame]),
+    arms: &AimArms,
+    side: Side,
+    share: f32,
+) -> Vec<(usize, Quat)> {
+    let (Some(collar), Some(lower)) = (
+        arms.collars[side as usize],
+        arms.lower_uppers[side as usize],
+    ) else {
+        return Vec::new();
+    };
+    let [upper, fore, hand] = [0, 1, 2].map(|at| arms.bone(side, at));
+    let run = |frames: &[Frame], from: usize, to: usize| {
+        (frames[to].position - frames[from].position).normalize_or_zero()
+    };
+    let (along, on) = (run(globals, upper, fore), run(globals, fore, hand));
+    let bent = along.angle_between(on).to_degrees();
+    let share = share.clamp(0.0, 1.0) * smooth(HINGED_FROM_DEG[0], HINGED_FROM_DEG[1], bent);
+    let Some(hinge) = along.cross(on).try_normalize().filter(|_| share > 0.0) else {
+        return Vec::new();
+    };
+    // How far (radians) `to` is rolled from `from`, about `about`.
+    let roll = |from: Vec3, to: Vec3, about: Vec3| {
+        let [from, to] = [from, to].map(|way| way.reject_from(about));
+        about.dot(from.cross(to)).atan2(from.dot(to))
+    };
+    // The upper arm as it would hang on the shoulder with no roll at all, and its whole roll.
+    let hangs = globals[collar].rotation * rest[collar].rotation.inverse();
+    let plain = Quat::from_rotation_arc((hangs * run(rest, upper, fore)).normalize(), along)
+        * hangs
+        * rest[upper].rotation;
+    let whole = roll(plain * Vec3::X, hinge, along);
+    let (takes, most) = LOWER_UPPER_ROLLS;
+    let [leaves, left] = LOWER_UPPER_LEAVES_DEG;
+    let keeps = 1.0 - smooth(leaves, left, whole.abs().to_degrees());
+    let lowers = (whole * takes).clamp(-most.to_radians(), most.to_radians()) * keeps;
+    let (takes, most) = FOREARM_ROLLS[side as usize];
+    let hands = roll(hinge, globals[hand].rotation * Vec3::X, on);
+    let with_hand = (hands * takes).clamp(-most.to_radians(), most.to_radians());
+    let turned = |bone: usize, about: Vec3, more: f32| {
+        let now = globals[bone].rotation;
+        let angle = roll(now * Vec3::X, hinge, about) + more;
+        (Quat::from_axis_angle(about, angle * share) * now).normalize()
+    };
+    vec![
+        (upper, turned(upper, along, -lowers)),
+        (lower, turned(lower, along, 0.0)),
+        (fore, turned(fore, on, with_hand)),
+        (hand, globals[hand].rotation),
+    ]
 }
 
 /// How strongly a nearly straight arm's elbow side leans down in `bend`
@@ -4490,12 +4826,11 @@ impl Grip {
         })
     }
 
-    /// How far JA's tag bone has carried the hilt from its hand (KOTOR
-    /// model space, JA's metres): the bolt's place against where the hand
-    /// would carry it from the base pose. JA's hilts ride their hand but for a few moves that throw
-    /// or orbit the saber (`BOTH_VICTORY_STAFF`'s toss,
-    /// `BOTH_A6_SABERPROTECT`, the taunts and show-offs); a shift under
-    /// `DEPART.0` counts as none.
+    /// How far JA's tag bone has carried the hilt from its hand (KOTOR model space, JA's
+    /// metres): the bolt's place against where the hand would carry it from the base pose.
+    /// JA's hilts ride their hand but for a few moves that throw or orbit the saber
+    /// (`BOTH_VICTORY_STAFF`'s toss, `BOTH_A6_SABERPROTECT`, the taunts and show-offs); a
+    /// shift under `DEPART.0` counts as none.
     fn departure(&self, finals: &[Frame]) -> Vec3 {
         let off = self.off(finals);
         off * smooth(DEPART.0, DEPART.1, off.length())

@@ -119,6 +119,7 @@ impl Ja {
             hands: ["*r_hand", "*l_hand"].map(|tag| asset_ja::bolt(&glm, tag)),
             sabers: crate::weapons::Sabers::load(&files)?,
             events: Arc::new(asset_ja::events::Events::default()),
+            acting: std::sync::OnceLock::new(),
         };
         let mut world = sim::SimWorld::new(sim::WorldConfig::one_seat(), sim::Level::arena())
             .map_err(|error| error.to_string())?;
@@ -1108,9 +1109,15 @@ fn steady_sight() -> Result<String, String> {
 /// --only "part blends"`), on JA's own skeleton and animations. Skipped
 /// without Jedi Academy.
 pub fn blend_probes() -> Checks {
-    let names = ["drawn_before_its_blend_shows_the_old_pose"];
+    let names = [
+        "drawn_before_its_blend_shows_the_old_pose",
+        "a_body_with_a_gun_walks_on_the_animation",
+    ];
     match Ja::load() {
-        Ok(ja) => vec![(names[0], before_blend(&ja))],
+        Ok(ja) => vec![
+            (names[0], before_blend(&ja)),
+            (names[1], walks_on_the_animation(&ja)),
+        ],
         Err(why) => names
             .map(|name| (name, Ok(format!("skipped: {why}"))))
             .into(),
@@ -1124,20 +1131,24 @@ fn pose_apart(a: &[asset_ja::g2::Local], b: &[asset_ja::g2::Local]) -> f32 {
         .fold(0.0, f32::max)
 }
 
-/// The game draws its bodies a little behind the newest snapshot, while a
-/// change of animation blends from the newest snapshot's time. A body that
-/// changes from the medium stance to the lit blade's run at 1000 ms,
-/// blending over 280 ms from the pose shown, is drawn 20 ms and 10 ms before
-/// 1000 ms as it stands at 1000 ms.
-fn before_blend(ja: &Ja) -> Result<String, String> {
-    let timed = |part: Shown| asset_ja::g2::Timed {
+/// `part` as the skeleton's player takes it.
+fn timed(part: Shown) -> asset_ja::g2::Timed {
+    asset_ja::g2::Timed {
         start_frame: part.playback.start_frame,
         end_frame: part.playback.end_frame,
         speed: part.playback.speed,
         start_ms: part.playback.start_ms as f32,
         looping: part.playback.looping,
         blend: None,
-    };
+    }
+}
+
+/// The game draws its bodies a little behind the newest snapshot, while a
+/// change of animation blends from the newest snapshot's time. A body that
+/// changes from the medium stance to the lit blade's run at 1000 ms,
+/// blending over 280 ms from the pose shown, is drawn 20 ms and 10 ms before
+/// 1000 ms as it stands at 1000 ms.
+fn before_blend(ja: &Ja) -> Result<String, String> {
     let mut player = asset_ja::g2::Player::new(ja.rig.gla);
     let root = player.bone("model_root").ok_or("no model_root")?;
     player.adopt(root, &timed(ja.part(Anim::BOTH_STAND2, 0, true)?));
@@ -1155,6 +1166,106 @@ fn before_blend(ja: &Ja) -> Result<String, String> {
             "20 ms and 10 ms before the blend the pose is {:.3}° and {:.3}° from the pose \
              blended from; the run's first frame is {unlike:.1}° from it",
             early[0], early[1]
+        ),
+    )
+}
+
+/// How far (metres) a joint of a leg may be from where JA's animation has it while the body
+/// walks or runs, and how far one is from there at least while the body stands.
+const LEGS_OFF_M: f32 = 1e-3;
+const LEGS_MOVE_M: f32 = 0.05;
+/// How long a body takes at most to go over from the feet that it stood on to the legs of JA's
+/// animation (ms).
+const GOES_OVER_MS: u64 = 400;
+
+/// A body with a gun that stands has its feet on places of its own (`asset_ja::act::feet`). As
+/// soon as it walks or runs, its hips and its legs are those of JA's animation. This body
+/// stands with a ready rifle. Then it walks, runs, goes back or walks crouched.
+fn walks_on_the_animation(ja: &Ja) -> Result<String, String> {
+    use asset_ja::act::{Moment, Plays, Skel, Stance};
+    const STANDS_MS: u64 = 700;
+    const GOES_MS: u64 = 1500;
+    // How it stands with a ready rifle.
+    let stance = Stance {
+        stands: 1.0,
+        trunk: 1.0,
+        sinks: 0.04,
+        hips: 16.0,
+        tips: 6.0,
+        chest: 20.0,
+        bows: 8.0,
+        feet: [[-0.14, 0.10, 30.0], [0.14, 0.07, 5.0]],
+        ..Stance::default()
+    };
+    let plays = |part: &Shown, ms: u64| {
+        let playback = &part.playback;
+        let count = (playback.end_frame - playback.start_frame).max(1);
+        let length_ms = count as f32 * 50.0 / playback.speed;
+        let into = (ms as f32 - playback.start_ms as f32) / length_ms;
+        Plays {
+            name: part.anim.name(),
+            through: into.fract(),
+            length_ms,
+            first: playback.start_frame,
+            count,
+            backward: false,
+        }
+    };
+    let skel = Skel::new(ja.rig.gla).ok_or("no humanoid skeleton")?;
+    let (mut off, mut moved) = (0.0_f32, 0.0_f32);
+    let mut worst = String::new();
+    for (anim, speed) in [
+        (Anim::BOTH_WALK1, 1.7),
+        (Anim::BOTH_RUN1, 5.4),
+        (Anim::BOTH_WALKBACK1, -1.4),
+        (Anim::BOTH_RUNBACK1, -4.0),
+        (Anim::BOTH_CROUCH1WALK, 1.6),
+    ] {
+        let mut act = crate::cast::acting_body(&ja.rig).ok_or("no humanoid skeleton")?;
+        let mut player = asset_ja::g2::Player::new(ja.rig.gla);
+        let root = player.bone("model_root").ok_or("no model_root")?;
+        let trunk = player.bone("lower_lumbar").ok_or("no lower_lumbar")?;
+        let ready = ja.part(Anim::TORSO_WEAPONREADY3, 0, true)?;
+        let stands = ja.part(Anim::BOTH_STAND1, 0, true)?;
+        let goes = ja.part(anim, STANDS_MS, true)?;
+        player.adopt(trunk, &timed(ready));
+        for ms in (0..STANDS_MS + GOES_MS).step_by(16) {
+            let going = ms >= STANDS_MS;
+            let legs = if going { &goes } else { &stands };
+            player.adopt(root, &timed(*legs));
+            let mut pose = player.pose(ms as f32);
+            let theirs = skel.read(&pose);
+            let moment = Moment {
+                ms: ms as f64,
+                legs: plays(legs, ms),
+                torso: plays(&ready, ms),
+                velocity: Vec3::Y * if going { speed } else { 0.0 },
+                grounded: true,
+                stance: Some(stance),
+                ..Moment::default()
+            };
+            act.step(&player, &moment);
+            act.apply(&mut pose);
+            let own = skel.read(&pose);
+            let most = (skel.legs.iter())
+                .flat_map(|leg| [leg.upper, leg.lower, leg.end])
+                .map(|bone| own.p[bone].distance(theirs.p[bone]))
+                .fold(0.0, f32::max);
+            if !going {
+                moved = moved.max(most);
+            } else if ms >= STANDS_MS + GOES_OVER_MS && most > off {
+                off = most;
+                worst = format!("{}, {} ms in", anim.name(), ms - STANDS_MS);
+            }
+        }
+    }
+    check(
+        off < LEGS_OFF_M && moved > LEGS_MOVE_M,
+        format!(
+            "{GOES_OVER_MS} ms after it sets off, a joint of a leg is at most {:.2} mm from \
+             JA's animation ({worst}), and as it stands up to {:.1} cm",
+            off * 1000.0,
+            moved * 100.0
         ),
     )
 }

@@ -405,6 +405,7 @@ fn aim(
         upright: Vec3::Z,
         support: support.map(|share| shape.foregrip(share)),
         support_way: asset_ja::rig::SupportWay::Under,
+        support_behind: None,
         support_free: 0.0,
         butt: support.map(|_| (shape.seat, raise)),
         elbow: None,
@@ -717,7 +718,7 @@ fn welded_head(
     let level = ((target - at) * Vec3::new(1.0, 1.0, 0.0)).normalize_or(Vec3::Y);
     let upright = Quat::from_rotation_arc(Vec3::Y, level) * rest_turn;
     locals[turns].1 = (parent_turn(&locals, turns, root).inverse() * upright).normalize();
-    if let Some(weld) = crate::aim_pose::cheek_weld_deg(wield) {
+    if let Some(weld) = crate::aim_pose::cheek_weld_deg(wield, false) {
         let weld = crate::aim_pose::weld_turn(target - at, weld, 1.0);
         // Turned about where the head hangs, as `cast::Head::turn` does.
         let from_base = placed(rest, &locals, root)[neck].0 - root.0;

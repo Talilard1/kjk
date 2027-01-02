@@ -117,6 +117,7 @@ pub mod fp_hands;
 #[cfg(feature = "probes")]
 pub mod fp_pose_probes;
 pub mod fp_tune;
+pub mod fp_weight;
 pub mod frame_gen;
 mod frames_in_flight;
 mod fsr_pass;

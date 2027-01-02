@@ -298,6 +298,62 @@ impl Power {
 const PROFILE_STEP: f32 = 0.02;
 /// The furthest from the grip the other hand holds a gun (metres).
 const FOREGRIP: f32 = 0.3;
+/// How far from the grip the underside of a gun is read (metres), which takes in
+/// `STOCKLESS_FOREGRIP`.
+const PROFILE_REACH: f32 = 0.34;
+/// How much nearer to the grip a woman's left hand holds a long gun, and how near it is at
+/// least (metres). Her arms are 6 cm shorter than a man's, so her left elbow would be 30°
+/// straighter with her hand where his is.
+const WOMAN_HOLDS_NEARER: [f32; 2] = [0.07, 0.19];
+/// How far ahead of the grip a man's left hand holds a long gun at most, seen from outside
+/// (metres). With 30 cm his thumb would stick out into the air ahead of the fore-end of a
+/// blaster rifle.
+const MAN_HOLDS_AT: f32 = 0.26;
+/// How far ahead of the rear end of a long gun with a stock the left hand of a man and of a
+/// woman holds it at most, seen from outside, and how far ahead of the grip it stays anyway
+/// (metres). The stocks of the bowcaster and of the ion rifle reach 27 and 38 cm behind the
+/// grip. With the hand 30 cm ahead of it the left arm would be straight, and the wrist
+/// would bend too far when the gun points 35 degrees up.
+const REACHES: [f32; 2] = [0.50, 0.45];
+const REACHES_LEAST: f32 = 0.16;
+/// How far behind the grip a stock reaches at most for the place of the left hand (metres,
+/// `REACHES`). With the whole stock of the ion rifle, which is 38 cm long, the two hands of
+/// a woman would touch each other. A stock that is longer than this also brings the gun
+/// nearer to a woman as it points up (`WOMAN_NEARER_UP`).
+const STOCK_MOST: f32 = 0.335;
+/// How much nearer a woman holds a gun with such a stock when it points 35 degrees up
+/// (metres), and nothing when it is level or points down. Without this her left hand is 1
+/// to 2 cm short of an ion rifle that points up. With a level gun or one that points down
+/// the end of the stock would come out over the strap on her shoulder.
+const WOMAN_NEARER_UP: f32 = 0.035;
+/// The nearest the grip of a gun with a stock comes to the shoulder joint of a person seen from
+/// outside (metres), however short the stock is. The stock of `w_blstrrfl_003` is 5 cm shorter
+/// than that of the common blaster rifle, and with it the right arm would be folded up.
+const GRIP_LEAST: f32 = 0.135;
+/// How far (metres) behind its grip a long gun's rear end is at least when the gun has a stock.
+/// The blaster carbine's rear end is 6.5 cm behind it and the disruptor rifle's 7 cm. The
+/// shortest stock, that of `w_blstrrfl_003`, reaches 13.6 cm behind the grip.
+const STOCK_LEAST: f32 = 0.10;
+/// How far ahead of the grip the left hand of a man and of a woman holds a long gun that has no
+/// stock (metres).
+/// On the blaster carbine the palm lies right in front of the magazine, which ends 25 cm ahead of
+/// the grip. On the disruptor rifle it lies under the lower front part.
+const STOCKLESS_FOREGRIP: [f32; 2] = [0.33, 0.30];
+/// How far ahead of the grip the middle of the left palm is at least in front of the magazine of a
+/// blaster carbine with a stock (metres). The magazine ends 25 cm ahead of the grip.
+const AHEAD_OF_MAGAZINE: f32 = 0.285;
+/// How far ahead of the grip the left hand holds such a carbine when the arm does not reach in
+/// front of the magazine (metres, `GunShape::behind_magazine`). The palm is then right behind the
+/// magazine, which begins 19 cm ahead of the grip.
+const BEHIND_MAGAZINE: f32 = 0.14;
+/// How far down the left hand goes to pass under that magazine (metres).
+const MAGAZINE_HANGS: f32 = 0.08;
+/// How much room a palm under a gun needs ahead of its middle and behind it (metres), and how
+/// far the gun may hang down there below the place that the palm holds further ahead
+/// (`STOCKLESS_FOREGRIP`). The magazine of a blaster carbine hangs down by 10 cm, from 19 to 25 cm
+/// ahead of the grip. No other gun of KOTOR hangs down by more than 4 cm there.
+const PALM_ROOM: f32 = 0.06;
+const HANGS_MOST: f32 = 0.05;
 /// How deep (metres) along the barrel a gun's rear end is taken to be
 /// (`GunShape::butt`).
 const BUTT_DEPTH: f32 = 0.015;
@@ -337,6 +393,8 @@ pub struct GunShape {
     /// K1's blaster rifle (`w_blstrrfl_001`) has its `bullethook` 2 mm to
     /// the right of its barrel's middle.
     pub tip_across: f32,
+    /// Its grip, as the hands that hold it close round it (`cast::GunGrip`).
+    pub(crate) grip: Option<crate::cast::GunGrip>,
     profile: Vec<(f32, f32)>,
 }
 
@@ -391,39 +449,34 @@ const LOW_GRIP_OUT_MOST: f32 = 0.045;
 /// blaster rifle's stock.
 const CHEEK_SIDE: f32 = 0.022;
 
-/// The point of a gun (its `triangles` in its own space, along `barrel`
-/// with `up` its up) that a raised gun puts in the shoulder pocket
-/// (`asset_ja::rig::POCKET`). The gun's rearmost point along the barrel is
-/// `rearmost`, and the middle of its rear end is `butt`. The rules were
-/// fitted so that the blaster rifle's seat is the middle of its rear end,
-/// as it was before every gun had its own seat.
+/// The point of a gun (its `triangles` in its own space, along `barrel` with `up` its up)
+/// that a raised gun puts in the shoulder pocket (`asset_ja::rig::POCKET`). The gun's
+/// rearmost point along the barrel is `rearmost`, and the middle of its rear end is `butt`.
+/// The rules were fitted so that the blaster rifle's seat is the middle of its rear end, as
+/// it was before every gun had its own seat.
 ///
-/// - Along the barrel, the middle of its rear end, unless its grip would
-///   then stand nearer the shoulder than `asset_ja::rig::GRIP_NEAREST`.
-///   Then the seat is a point behind the gun, so the gun is held further
-///   out. The blaster carbine's rear end is 6.5 cm behind its grip, so the
-///   carbine is held 9.4 cm further out than its rear end would put it.
-///   A gun whose grip stands lower under its seat than `LOW_GRIP_FROM` is
-///   held `LOW_GRIP_OUT` times as much further out again, at most
-///   `LOW_GRIP_OUT_MOST`, so the trigger forearm stays out of the chest.
-///   The blaster carbine with the long magazine (`w_blstrcrbn_004`) and the
-///   disruptor rifle are held 4.5 cm further out.
-/// - Further forward still when the gun's sight (any part more than
-///   `SIGHT_RISE` higher than its rear end) would then start nearer than
-///   `SIGHT_NEAREST` ahead of the seat.
-/// - Its height, `COMB_DROP` below the top of the gun's rear end (within
-///   `REAR_END` of its rearmost point). Every gun's rear end then stands as
-///   high beside the cheek as the blaster rifle's stock. The middle of a
-///   gun's rear end is no good for this, since not every gun has a stock.
-///   The blaster carbine's rear end is the back of its grip, and its middle
-///   stands 19 cm lower than the top of the gun there. The seat is never
-///   more than `SEAT_UNDER_BARREL_MOST` under the line of the barrel, which
-///   stands `barrel_high` above the grip. Without that limit, the blaster carbine's seat stood 19 cm
-///   under its barrel, and the carbine was held above the head.
-/// - Across, the middle of its rear end, or further out from the face on a
-///   gun wider than the blaster rifle, so that the side of its rear end
-///   toward the face stands where the blaster rifle's does. The heavy
-///   repeating blaster's rear end reaches 10 cm toward the face.
+/// - Along the barrel, the middle of its rear end, unless its grip would then stand nearer
+///   the shoulder than `asset_ja::rig::GRIP_NEAREST`. Then the seat is a point behind the
+///   gun, so the gun is held further out. The blaster carbine's rear end is 6.5 cm behind
+///   its grip, so the carbine is held 9.4 cm further out than its rear end would put it. A
+///   gun whose grip stands lower under its seat than `LOW_GRIP_FROM` is held `LOW_GRIP_OUT`
+///   times as much further out again, at most `LOW_GRIP_OUT_MOST`, so the trigger forearm
+///   stays out of the chest. The blaster carbine with the long magazine (`w_blstrcrbn_004`)
+///   and the disruptor rifle are held 4.5 cm further out.
+/// - Further forward still when the gun's sight (any part more than `SIGHT_RISE` higher
+///   than its rear end) would then start nearer than `SIGHT_NEAREST` ahead of the seat.
+/// - Its height, `COMB_DROP` below the top of the gun's rear end (within `REAR_END` of its
+///   rearmost point). Every gun's rear end then stands as high beside the cheek as the
+///   blaster rifle's stock. The middle of a gun's rear end is no good for this, since not
+///   every gun has a stock. The blaster carbine's rear end is the back of its grip, and its
+///   middle stands 19 cm lower than the top of the gun there. The seat is never more than
+///   `SEAT_UNDER_BARREL_MOST` under the line of the barrel, which stands `barrel_high`
+///   above the grip. Without that limit, the blaster carbine's seat stood 19 cm under its
+///   barrel, and the carbine was held above the head.
+/// - Across, the middle of its rear end, or further out from the face on a gun wider than
+///   the blaster rifle, so that the side of its rear end toward the face stands where the
+///   blaster rifle's does. The heavy repeating blaster's rear end reaches 10 cm toward the
+///   face.
 fn seat(
     triangles: &[[Vec3; 3]],
     (barrel, up): (Vec3, Vec3),
@@ -514,7 +567,7 @@ impl GunShape {
                 .max_by(|a, b| muzzle.dot(*a).abs().total_cmp(&muzzle.dot(*b).abs()))?,
         );
         let side = barrel.cross(up);
-        let steps = (muzzle.dot(barrel).min(FOREGRIP) / PROFILE_STEP)
+        let steps = (muzzle.dot(barrel).min(PROFILE_REACH) / PROFILE_STEP)
             .ceil()
             .max(0.0) as usize;
         let profile = (0..=steps)
@@ -580,6 +633,7 @@ impl GunShape {
             seat,
             top,
             tip_across,
+            grip: crate::cast::GunGrip::of(model, barrel, up),
             profile,
         })
     }
@@ -588,7 +642,101 @@ impl GunShape {
     /// the muzzle but no further than `FOREGRIP` (an arm's comfortable
     /// reach past the other hand): under it there, in its middle across.
     pub fn foregrip(&self, share: f32) -> Vec3 {
-        let at = (self.muzzle.dot(self.barrel) * share).min(FOREGRIP);
+        self.held_at((self.muzzle.dot(self.barrel) * share).min(FOREGRIP))
+    }
+
+    /// The same for a gun that a person seen from outside holds at the shoulder. A woman holds
+    /// it nearer to the grip (`WOMAN_HOLDS_NEARER`), and so does everybody a gun with a long
+    /// stock (`REACHES`). A blaster carbine has its magazine there (`hangs`), and everybody holds
+    /// it in front of the magazine. That is the place for a carbine without a stock too
+    /// (`STOCKLESS_FOREGRIP`), with room for the palm behind its muzzle.
+    pub fn foregrip_outside(&self, share: f32, woman: bool) -> Vec3 {
+        let muzzle = self.muzzle.dot(self.barrel);
+        if !self.has_stock() {
+            let at = STOCKLESS_FOREGRIP[usize::from(woman)];
+            return self.held_at(at.min(muzzle - PALM_ROOM).max(0.0));
+        }
+        let at = self.reached(share, woman);
+        self.held_at(if self.hangs(at) {
+            STOCKLESS_FOREGRIP[usize::from(woman)]
+        } else {
+            at
+        })
+    }
+
+    /// For a gun with a stock whose magazine is under the left hand of a person: the way from the
+    /// place in front of it (`foregrip_outside`) to the place behind it (`BEHIND_MAGAZINE`), for
+    /// `asset_ja::rig::Aim::support_behind`.
+    pub fn behind_magazine(
+        &self,
+        share: f32,
+        woman: bool,
+    ) -> Option<asset_ja::rig::BehindMagazine> {
+        let hangs = self.has_stock() && self.hangs(self.reached(share, woman));
+        let ahead = STOCKLESS_FOREGRIP[usize::from(woman)];
+        hangs.then(|| asset_ja::rig::BehindMagazine {
+            way: self.held_at(BEHIND_MAGAZINE) - self.held_at(ahead),
+            room: ahead - AHEAD_OF_MAGAZINE,
+            under: -self.up * MAGAZINE_HANGS,
+        })
+    }
+
+    /// How far ahead of its grip a person holds a gun with a stock (metres).
+    fn reached(&self, share: f32, woman: bool) -> f32 {
+        let mut at = (self.muzzle.dot(self.barrel) * share).min(FOREGRIP);
+        if woman {
+            let [nearer, least] = WOMAN_HOLDS_NEARER;
+            at = at.min((at - nearer).max(least));
+        } else {
+            at = at.min(MAN_HOLDS_AT);
+        }
+        let stock = (-self.butt.dot(self.barrel)).min(STOCK_MOST);
+        let most = (REACHES[usize::from(woman)] - stock).max(REACHES_LEAST);
+        at.min(most)
+    }
+
+    /// Whether something hangs down from the gun where a palm is that holds it `at` (`PALM_ROOM`),
+    /// as the magazine of a blaster carbine does.
+    fn hangs(&self, at: f32) -> bool {
+        let step = |at: f32| (at.min(FOREGRIP) / PROFILE_STEP).round().max(0.0) as usize;
+        let under = |step: usize| self.profile[step.min(self.profile.len() - 1)].0;
+        let free = under(step(STOCKLESS_FOREGRIP[0]));
+        (step(at - PALM_ROOM)..=step(at + PALM_ROOM)).any(|place| free - under(place) > HANGS_MOST)
+    }
+
+    /// Whether the gun reaches far enough behind its grip to be put into the shoulder
+    /// (`STOCK_LEAST`).
+    pub(crate) fn has_stock(&self) -> bool {
+        -self.butt.dot(self.barrel) >= STOCK_LEAST
+    }
+
+    /// How much further back than its `seat` in the pocket the stock of this gun may go
+    /// (metres), so that its grip stays `GRIP_LEAST` ahead of the shoulder joint. It is 0
+    /// for a gun without a stock.
+    pub(crate) fn room_behind(&self) -> f32 {
+        let [ahead, ..] = asset_ja::rig::POCKET;
+        if self.has_stock() {
+            (ahead - self.seat.dot(self.barrel) - GRIP_LEAST).max(0.0)
+        } else {
+            0.0
+        }
+    }
+
+    /// How much further out than its `seat` says a person seen from outside holds this long
+    /// gun (metres). It is below 0 for a woman with a very long stock, who holds it nearer
+    /// as it points up. `down` says how far down the gun points (degrees,
+    /// `WOMAN_NEARER_UP`).
+    pub fn held_out(&self, woman: bool, down: f32) -> f32 {
+        let long = self.has_stock() && -self.seat.dot(self.barrel) > STOCK_MOST;
+        if woman && long {
+            -WOMAN_NEARER_UP * (-down / 35.0).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+
+    /// The point under the gun `at` metres ahead of the grip, in its middle across.
+    fn held_at(&self, at: f32) -> Vec3 {
         let step = ((at / PROFILE_STEP).round().max(0.0) as usize).min(self.profile.len() - 1);
         let (under, across) = self.profile[step];
         self.barrel * at + self.up * under + self.barrel.cross(self.up) * across
@@ -607,6 +755,7 @@ impl GunShape {
             seat: Vec3::new(0.0, -0.1, 0.0),
             top: 0.05,
             tip_across: 0.0,
+            grip: None,
             profile: vec![(0.0, 0.0)],
         }
     }
@@ -622,7 +771,7 @@ impl GunShape {
     /// `PROFILE_STEP` along the larger or smaller gun.
     pub fn scaled(&self, scale: f32) -> GunShape {
         let scale = scale.max(1e-3);
-        let reach = (self.muzzle.dot(self.barrel) * scale).min(FOREGRIP);
+        let reach = (self.muzzle.dot(self.barrel) * scale).min(PROFILE_REACH);
         let steps = (reach / PROFILE_STEP).ceil().max(0.0) as usize;
         let last = self.profile.len().saturating_sub(1);
         let profile = (0..=steps)
@@ -643,6 +792,7 @@ impl GunShape {
             seat: self.seat * scale,
             top: self.top * scale,
             tip_across: self.tip_across * scale,
+            grip: self.grip.map(|grip| grip.scaled(scale)),
             profile,
         }
     }
@@ -681,6 +831,9 @@ const BESIDE_GRIP: [f32; 3] = [-0.025, -0.005, 0.033];
 /// it. K1's and TSL's blaster pistols (`w_blstrpstl_001`) are both this
 /// long.
 pub const KOTOR_PISTOL_LENGTH: f32 = 0.35;
+/// How far the muzzle of KOTOR's blaster pistol is ahead of the hand that grips it, along
+/// its barrel (metres).
+pub(crate) const KOTOR_PISTOL_REACH: f32 = 0.306;
 
 /// How long a single pistol may be drawn before its holder's own eyes, as
 /// a share of KOTOR's blaster pistol's length (`eye_scale`). A pistol of a
@@ -2431,6 +2584,9 @@ fn hide(commands: &mut Commands, model: Entity) {
 /// KOTOR 2). In first person it is never raised to the eye, unlike the
 /// other repeating blasters (`Wielded::heavy_repeater`).
 pub const HEAVY_REPEATER: u16 = 24;
+/// KOTOR's Disruptor Rifle (its `baseitems.2da` row in KOTOR and KOTOR 2). A person who aims it
+/// has it nearer to the chest than a blaster carbine (`Wielded::disruptor_rifle`).
+const DISRUPTOR_RIFLE: u16 = 21;
 
 /// A character's weapons as drawn (see the module documentation).
 pub struct Wielded {
@@ -2922,6 +3078,11 @@ impl Wielded {
     /// (`HEAVY_REPEATER`).
     pub fn heavy_repeater(&self) -> bool {
         !self.hold.pair && self.bases[self.out] == Some(HEAVY_REPEATER)
+    }
+
+    /// Whether the gun out is KOTOR's Disruptor Rifle (`DISRUPTOR_RIFLE`).
+    pub(crate) fn disruptor_rifle(&self) -> bool {
+        !self.hold.pair && self.bases[self.out] == Some(DISRUPTOR_RIFLE)
     }
 
     /// The blade weapon out in `hand`, if one is: held with a grip.
@@ -4177,6 +4338,7 @@ fn back_lays() -> Result<String, String> {
         top: 0.05,
         tip_across: 0.0,
         profile: Vec::new(),
+        grip: None,
     };
     let rifle = back_lay(&boxed([-0.02, -0.12, -0.1], [0.02, 0.6, 0.05]), Some(&gun));
     let sword = back_lay(&boxed([-0.01, -0.03, -0.1], [0.01, 0.03, 0.9]), None);
