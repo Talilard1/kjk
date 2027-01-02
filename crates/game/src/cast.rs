@@ -83,6 +83,7 @@ use sim::script::dialogue::Conversation;
 use sim::skeleton::{Blade, Hand};
 use sim::{EntityState, Instances, Kind, Rebase, Seat, SimId, Snapshot};
 
+mod droid;
 mod gun_hands;
 
 use crate::acting;
@@ -1526,6 +1527,9 @@ pub struct Figure {
     /// The pose the grenade was last held in before a throw
     /// (`grenade_path` starts the throw from it).
     grenade_from: Option<GrenadeHeld>,
+    /// It is a droid built like a man, such as HK-47, that moves by itself (`droid`), as
+    /// last posed. Its guns are up at ease in first person (`fp_hands::Hold::held_high`).
+    holds_high: bool,
     /// It holds a gun that shoots up before the eyes it is looked through,
     /// as last posed (`gun_aim`).
     gunned: bool,
@@ -1984,6 +1988,7 @@ impl Figure {
             grenade_grip: [0.0; 2],
             grenade_prime: 0.0,
             grenade_from: None,
+            holds_high: false,
             looked: false,
             roll_way: None,
             limp_until: 0.0,
@@ -2936,6 +2941,12 @@ impl Figure {
         self.blade
     }
 
+    /// Whether its body is that of a droid built like a man, such as HK-47, that moves by
+    /// itself (`droid`), as last posed.
+    pub fn droid(&self) -> bool {
+        self.holds_high
+    }
+
     /// It holds a gun that shoots up before the eyes it is looked through,
     /// as last posed (`gun_aim`).
     pub fn gun(&self) -> bool {
@@ -3067,6 +3078,15 @@ impl Figure {
             pose[root] = (yaw * pose[root].0, yaw * pose[root].1);
         }
         pose
+    }
+
+    /// What its legs play, and how far through it they are at `ms` (0 to 1).
+    fn legs_at(&self, ms: f64) -> Option<(Anim, f32)> {
+        let legs = self.adopted[0]?;
+        let playback = &legs.playback;
+        let long = (playback.end_frame - playback.start_frame).abs().max(1);
+        let into = (playback.frame_at(ms as i64) - playback.start_frame as f32).abs();
+        Some((legs.anim, (into / long as f32).clamp(0.0, 1.0)))
     }
 
     /// The dive that a dodge roll is drawn as at `ms` on a body seen from
@@ -3479,6 +3499,10 @@ struct Clips {
     attack: acting::Attack,
     throw: acting::Throw,
     strides: [f32; 2],
+    /// Its walk and its run always go by the distance covered, as KOTOR plays them. This is
+    /// so for a droid built like a man, such as HK-47, whose footsteps have sounds of their
+    /// own.
+    strided: bool,
     cycles: [f32; 2],
     cycled_ms: Option<f64>,
     rest: Vec<(Option<usize>, Vec3, Quat)>,
@@ -3571,6 +3595,10 @@ struct Body {
     root: Entity,
     nodes: Vec<Entity>,
     look: Look,
+    /// How it is posed in first person, where that is not as it is seen from outside. This
+    /// is so for a droid built like a man, whose own moves (`droid`) pose it there.
+    eyes: Option<Box<Look>>,
+    droid: Option<Box<droid::Droid>>,
     doll: Option<Arc<Doll>>,
     /// Whether it has fallen as a ragdoll (`at_rest`).
     fell: bool,
@@ -5518,6 +5546,15 @@ impl Cast {
             ..HeadHolds::default()
         };
         let gait = rig.as_ref().map(|rig| rig.gait.clone());
+        let own = rig.as_ref().map(|rig| CreatureClips {
+            pause: rig.gait.clips[0].clone(),
+            walk: rig.gait.clips[1].clone(),
+            run: rig.gait.clips[2].clone(),
+            acted: rig.acted.clone(),
+            strides: rig.gait.strides,
+            droid: rig.gait.droid.clone(),
+            ..CreatureClips::default()
+        });
         let look = rig.map_or(Look::Ja, |rig| {
             let acted = match (scene.models.get(model), models.get(model)) {
                 (Some(placed), Some(Some((_, nodes)))) => {
@@ -5529,6 +5566,15 @@ impl Cast {
         });
         let mut body = self.embodied((model, look, gait, droid), head, scene, models, commands)?;
         body.head_arc_v = head_arc_v;
+        if let (Some(placed), Some(clips)) = (scene.models.get(model), own)
+            && let Some(build) = &clips.droid
+        {
+            let acted = self.acted_cache.bind(placed, &clips.acted, &body.nodes);
+            let own = Clips::bound(placed, (&clips, acted), &body.nodes, None);
+            let eyes = std::mem::replace(&mut body.look, Look::Clips(Box::new(own)));
+            body.eyes = Some(Box::new(eyes));
+            body.droid = Some(Box::new(droid::Droid::of(build.clone(), clips.strides)));
+        }
         Some(body)
     }
 
@@ -5546,63 +5592,24 @@ impl Cast {
         let placed = scene.models.get(view.body)?;
         let nodes = &models.get(view.body)?.as_ref()?.1;
         let look = if view.humanoid {
-            let rig = self
-                .rigs
-                .entry(placed.ir.name.to_ascii_lowercase())
-                .or_insert_with(|| {
-                    let hold = placed.clip.as_deref().map_or_else(Vec::new, finger_hold);
-                    let rig = BodyRig::new(&placed.ir, &self.rig, hold);
-                    let rig = rig.with_acted(view.clips.acted.clone());
-                    Arc::new(rig.wearing(view.clips.loose.clone()))
-                })
-                .clone();
+            let rig = self.rig_of(view, placed);
             Look::retargeted(rig, self.acted_cache.bind(placed, &view.clips.acted, nodes))
         } else {
-            let shared_nodes: Arc<[Entity]> = Arc::from(nodes.as_slice());
-            let bind = |clip: &Option<Arc<AnimationIr>>| {
-                clip.as_ref()
-                    .and_then(|clip| crate::scene::animator_shared(placed, clip, &shared_nodes))
-            };
-            let CreatureClips {
-                pause,
-                walk,
-                run,
-                die,
-                dead,
-                getup,
-                acted,
-                strides,
-                creature,
-                ..
-            } = &view.clips;
-            Look::Clips(Box::new(Clips {
-                clips: [pause, walk, run, die, dead, getup].map(bind),
-                creature: *creature,
-                shown: None,
-                fading: None,
-                acted: self.acted_cache.bind(placed, acted, nodes),
-                shows: acting::Shows::default(),
-                flinch: acting::Flinch::default(),
-                attack: acting::Attack::default(),
-                throw: acting::Throw::default(),
-                strides: *strides,
-                cycles: [0.0; 2],
-                cycled_ms: None,
-                rest: rest_of(&placed.ir),
-                held: held_nodes(&placed.ir, pause.as_deref()),
-                thrown: ragdolls::thrown_nodes(
-                    &placed.ir,
-                    [die, dead].into_iter().filter_map(Option::as_deref),
-                ),
-                lean: Lean::new(view.ground_tilt),
-                kneel: 0.0,
-                kneel_ms: None,
-            }))
+            let acted = self.acted_cache.bind(placed, &view.clips.acted, nodes);
+            let lean = Lean::new(view.ground_tilt);
+            Look::Clips(Box::new(Clips::bound(
+                placed,
+                (&view.clips, acted),
+                nodes,
+                lean,
+            )))
         };
         let gait = crate::gait::GaitClips {
             clips: [&view.clips.pause, &view.clips.walk, &view.clips.run].map(Clone::clone),
             strides: view.clips.strides,
+            droid: view.clips.droid.clone(),
         };
+        let own_gait = gait.clone();
         let head = HeadHolds {
             rigid: view.head_rigid.clone(),
             dead: view.clips.dead.clone(),
@@ -5616,7 +5623,33 @@ impl Cast {
         )?;
         body.head_arc_v = view.head_arc_v;
         body.injured_anim_off = view.injured_anim_off;
+        body.droid = (view.clips.droid.as_ref())
+            .map(|build| Box::new(droid::Droid::of(build.clone(), view.clips.strides)));
+        if body.droid.is_some() && !view.humanoid {
+            let rig = self.rig_of(view, placed);
+            let mut eyes =
+                Look::retargeted(rig, self.acted_cache.bind(placed, &view.clips.acted, nodes));
+            if let Look::Retargeted { gait, .. } = &mut eyes {
+                *gait = Some(crate::gait::Gait::bound(placed, &own_gait, nodes));
+            }
+            body.eyes = Some(Box::new(eyes));
+        }
         Some(body)
+    }
+
+    /// The rig that JA's animations move the body of `view` with, made once
+    /// for each body model (`placed`).
+    fn rig_of(&mut self, view: &CreatureView, placed: &crate::viewer::Placed) -> Arc<BodyRig> {
+        let rig = self
+            .rigs
+            .entry(placed.ir.name.to_ascii_lowercase())
+            .or_insert_with(|| {
+                let hold = placed.clip.as_deref().map_or_else(Vec::new, finger_hold);
+                let rig = BodyRig::new(&placed.ir, &self.rig, hold);
+                let rig = rig.with_acted(view.clips.acted.clone());
+                Arc::new(rig.wearing(view.clips.loose.clone()))
+            });
+        rig.clone()
     }
 
     /// Model `model` as a body posed by `look`, with the ragdoll it falls
@@ -5747,6 +5780,8 @@ impl Cast {
             loose,
             drawn: Vec::new(),
             injured_anim_off: false,
+            eyes: None,
+            droid: None,
         })
     }
 
@@ -6908,11 +6943,16 @@ impl Cast {
                     let playing = std::mem::take(playing);
                     self.body_clips.insert(member.body.model, playing);
                 }
-                let has_clip_steps = match &member.body.look {
-                    Look::Retargeted {
-                        gait: Some(gait), ..
-                    } => gait.has_step_events(),
-                    Look::Clips(clips) => clips.has_step_events(),
+                let droid = member.body.droid.as_deref().filter(|droid| droid.leads());
+                let has_clip_steps = match (&member.body.look, droid) {
+                    (_, Some(droid)) => droid.walks(),
+                    (
+                        Look::Retargeted {
+                            gait: Some(gait), ..
+                        },
+                        _,
+                    ) => gait.has_step_events(),
+                    (Look::Clips(clips), _) => clips.has_step_events(),
                     _ => false,
                 };
                 if at.alive && has_clip_steps {
@@ -8406,8 +8446,12 @@ fn gun_aim(
         let from = Vec3::from_array(sim::combat::mind::crosshair(&ps));
         crate::aim_pose::held_aim(point, (from, Vec3::from_array(ps.origin)), forward)
     });
-    let sighted = if pistols { sighted } else { held_at };
-    let pistols = pistols && eye.is_none();
+    let sighted = if figure.holds_high || pistols {
+        sighted
+    } else {
+        held_at
+    };
+    let pistols = pistols && eye.is_none() && !figure.holds_high;
     figure.head_at = held_at
         .filter(|_| pistols)
         .map(|point| to_model * (point * UNIT - soles));
@@ -8422,9 +8466,15 @@ fn gun_aim(
     // (`fp_hands::pistol_grip`), at the hip and at the sights alike.
     // Seen from outside, the player's own single pistol is held in the grip
     // that the same option says, and every other character holds a single
-    // pistol in both hands.
+    // pistol in both hands. A droid built like a man, such as HK-47, shoots a
+    // single pistol in one hand, as KOTOR has it, unless it is the player's
+    // own and the option says otherwise.
     let lone_pistol = wielded.is_some_and(Wielded::single_pistol);
-    let one_hand = own && !crate::fp_hands::pistol_grip();
+    let one_hand = if own {
+        !crate::fp_hands::pistol_grip()
+    } else {
+        figure.holds_high
+    };
     let both = if eye.is_some() {
         crate::fp_hands::pistol_grip()
     } else {
@@ -8467,7 +8517,7 @@ fn gun_aim(
     // How the first gun is held on a body seen from outside, and how its
     // holder stands with it (`fp_hands::Outside`). A long gun that has no stock is held in
     // its own way.
-    let stockless = guns[0].is_some_and(|(_, shape)| !shape.has_stock());
+    let stockless = !figure.droid() && guns[0].is_some_and(|(_, shape)| !shape.has_stock());
     let stance = |left: bool| match (eye, first) {
         (None, Some(kind)) => {
             let stance = crate::fp_hands::Outside::of(
@@ -8584,7 +8634,7 @@ fn gun_aim(
     });
     // How a person stands with the gun (`fp_hands::Outside::stands`). `turned` is how far
     // the trunk stands so now, and the arms hold the gun for it.
-    let people = eye.is_none() && !hybrid;
+    let people = eye.is_none() && !figure.holds_high && !hybrid;
     let shoots = guns[0].is_some_and(|(gun, _)| gun.is_some());
     figure.points = stance(false)
         .filter(|_| up && people && shoots)
@@ -8753,6 +8803,13 @@ fn gun_aim(
                 } else {
                     kind.poses_in(pair)
                 };
+                // A droid built like a man has its gun up at ease. It holds two pistols as
+                // every other character does.
+                let poses = if figure.holds_high && !pair {
+                    kind.held_high(poses)
+                } else {
+                    poses
+                };
                 // A ready gun's barrel runs to its aim point placed along
                 // the view itself, so it points where the view looks however
                 // steeply. Its place stays in the carry frame
@@ -8901,7 +8958,7 @@ fn gun_aim(
                 (share > 1e-3).then(|| {
                     let stocked = handling.support.is_some() && !hand_alone;
                     // The end of a ready gun is against the body.
-                    let out = if shouldered || short {
+                    let out = if (shouldered || short) && !figure.droid() {
                         stance.out(shape, (figure.woman, at.view[0], turned))
                             * stance.follows(&figure.carry)
                     } else {
@@ -8988,7 +9045,12 @@ fn gun_aim(
             )
             && grip > 0.0
             && (single_pistol(gun) || (eye.is_none() && lone_pistol));
-        let on_gun = if both_hands { grip } else { 1.0 };
+        // A droid that has its pistol up holds it in one hand.
+        let on_gun = match (both_hands, eye) {
+            (true, Some(_)) if figure.holds_high => grip * figure.carry.follows_view(),
+            (true, _) => grip,
+            (false, _) => 1.0,
+        };
         // A baton held before the eyes is turned by the hand's own ways: the
         // weapon node's origin is the grip, its +Y the way the hand points
         // and its +Z the way the baton runs up out of the fist, as a
@@ -9010,7 +9072,7 @@ fn gun_aim(
                 .support
                 .filter(|_| !hand_alone)
                 .map(|share| {
-                    let at = if shouldered || short {
+                    let at = if (shouldered || short) && !figure.droid() {
                         shape.foregrip_outside(share, figure.woman)
                     } else {
                         shape.foregrip(share)
@@ -9025,7 +9087,7 @@ fn gun_aim(
                 .map(|at| figure.gun_hands.helps_at(at)),
             support_behind: handling
                 .support
-                .filter(|_| shouldered && !hand_alone)
+                .filter(|_| shouldered && !hand_alone && !figure.droid())
                 .and_then(|share| shape.behind_magazine(share, figure.woman)),
             support_way: if both_hands {
                 asset_ja::rig::SupportWay::Beside
@@ -9342,7 +9404,7 @@ fn follow_guns(
     // The left hand of a person with a pistol in one hand closes to a fist before the chest
     // while the pistol points at something (`fp_hands::FREE_ARM`). Its fingers bend as round
     // the grip of that pistol.
-    if lone && !looked && drops[1] {
+    if lone && !looked && !figure.droid() && drops[1] {
         drops[1] = false;
         let points = figure.carry.on_target() > 0.5 && figure.grip.both(false) < 0.5;
         guns[1] = guns[0].filter(|_| points);
@@ -9356,7 +9418,9 @@ fn follow_guns(
         }
         let share = weapons::handling(gun.blaster).support?;
         let heavy = held.is_some_and(Wielded::heavy_repeater);
-        let at = if !looked && !heavy {
+        // Only people who are seen from outside hold it nearer to the grip.
+        let person = !looked && !figure.droid();
+        let at = if person && !heavy {
             shape.foregrip_outside(share, figure.woman)
         } else {
             shape.foregrip(share)
@@ -10773,7 +10837,42 @@ fn place<T: Transforms>(
     let fall = (at.fighter.as_ref())
         .filter(|_| odyssey_native && at.alive)
         .and_then(|fighter| Fall::of(&fighter.saber, ms));
-    match &mut body.look {
+    // A droid built like a man moves by itself in the action modes. In first person only its
+    // legs do. In a dodge roll, a jump and a sneaking walk JA's skeleton moves all of it or
+    // its legs (`droid::AsAll`).
+    let mut droid = body.droid.as_deref_mut();
+    figure.holds_high = droid.is_some() && !odyssey_native;
+    let as_all = droid.as_deref_mut().is_some_and(|droid| {
+        let own = !odyssey_native && !world_held && at.alive;
+        let all = figure.legs_at(ms).filter(|_| own).map(droid::as_all);
+        droid.follow_all(all.unwrap_or(droid::AsAll::Nothing), ms) && own
+    });
+    // Its own arms go on with a grenade's throw over such legs, and a hit jolts its trunk.
+    let (mut own_throw, mut own_hurt) = (None, false);
+    if let (Some(droid), Look::Clips(clips)) = (droid.as_deref_mut(), &mut body.look)
+        && as_all
+        && eye.is_none()
+    {
+        clips.throw.follow(at.fighter.as_ref(), figure.launcher);
+        clips.flinch.follow(at.fighter.as_ref(), false, true);
+        own_hurt = droid.hurt(clips.flinch.count);
+        own_throw = (clips.throw.shown(&clips.acted, ms))
+            .filter(|_| droid.throws())
+            .map(|(_, seconds, weight)| (seconds, weight));
+    }
+    // The model that its hands belong to. A droid has it with its own eyes.
+    let hands_of = [Some(&body.look), body.eyes.as_deref()]
+        .into_iter()
+        .flatten()
+        .find_map(|look| match look {
+            Look::Retargeted { rig, .. } => Some(rig.ir),
+            _ => None,
+        });
+    let look_of = match &mut body.eyes {
+        Some(eyes) if (eye.is_some() || as_all) && !odyssey_native => &mut **eyes,
+        _ => &mut body.look,
+    };
+    match look_of {
         Look::Retargeted {
             rig,
             gripped,
@@ -11625,6 +11724,29 @@ fn place<T: Transforms>(
                     });
                 }
             }
+            // A droid in first person stands, walks and runs on its own legs, and its own
+            // footsteps are heard. One seen from outside is here while its legs or the whole
+            // of it move as every other character's do, and its own moves come over that below.
+            if let Some(droid) = &mut droid {
+                let hands = droid::Hands {
+                    wielded,
+                    armed,
+                    drawn,
+                    throw: own_throw,
+                };
+                let points = (soles, sighted, own);
+                let looked = eye.is_some();
+                let now = droid.moment(figure, at, hands, points, (looked, own_hurt), ms);
+                let moves = at.alive && !world_held;
+                droid.step(moves.then_some(&now), false, &mut figure.gun_hands, ms);
+                if looked {
+                    droid.cover((&body.nodes, &rig.rest), (to_model, true), transforms);
+                }
+                heard.extend(std::iter::repeat_n(
+                    crate::clip_events::Heard::Footstep,
+                    droid.steps(),
+                ));
+            }
             plant(
                 (body.root, body.legs.as_ref(), &body.nodes),
                 &mut figure.feet,
@@ -11667,10 +11789,12 @@ fn place<T: Transforms>(
                 );
             }
             // How the left hand is turned on a pistol that both hands hold, for the hold
-            // of the next frame.
+            // of the next frame. The arms of a droid seen from outside are its own, and
+            // its moves say that.
+            let own_arms = droid.is_some() && eye.is_none();
             let both = aims.first().filter(|aim| {
                 let on = aim.weight * (1.0 - aim.support_free);
-                aim.support_way == asset_ja::rig::SupportWay::Beside && on > 0.95
+                aim.support_way == asset_ja::rig::SupportWay::Beside && on > 0.95 && !own_arms
             });
             if let (Some(aim), [Some(right), Some(left)]) = (both, plain.hooks)
                 && let Some(hand) = plain.rest.get(left).and_then(|rest| rest.0)
@@ -11684,6 +11808,9 @@ fn place<T: Transforms>(
                     let ways = (aim.barrel, aim.up);
                     (figure.gun_hands).turned((hand * open.along, gun), ways, eye.is_some());
                 }
+            }
+            if let Some(droid) = droid.as_deref_mut().filter(|_| eye.is_none()) {
+                droid.cover((&body.nodes, &rig.rest), (to_model, false), transforms);
             }
             Some(posed)
         }
@@ -11719,6 +11846,29 @@ fn place<T: Transforms>(
             clips.flinch.follow(on_foot, false, true);
             clips.attack.follow(on_foot, odyssey_native);
             clips.throw.follow(at.fighter.as_ref(), figure.launcher);
+            if let Some(droid) = &mut droid {
+                let alone = odyssey_native || world_held || !at.alive || clips.gets_up(figure, ms);
+                let hurt = droid.hurt(clips.flinch.count);
+                let thrown = clips.throw.shown(&clips.acted, ms);
+                let in_hand = drawn.map_or(armed, |drawn| drawn.in_hand) && !odyssey_native;
+                let held_guns = (wielded, in_hand, thrown.is_some());
+                follow_guns(figure, hands_of, held_guns, false, ms);
+                let now = (!alone).then(|| {
+                    let hands = droid::Hands {
+                        wielded,
+                        armed,
+                        drawn,
+                        throw: thrown.map(|(_, seconds, weight)| (seconds, weight)),
+                    };
+                    let points = (soles, sighted, own);
+                    droid.moment(figure, at, hands, points, (false, hurt), ms)
+                });
+                droid.step(now.as_ref(), odyssey_native, &mut figure.gun_hands, ms);
+                heard.extend(std::iter::repeat_n(
+                    crate::clip_events::Heard::Footstep,
+                    droid.steps(),
+                ));
+            }
             // Its scripted clips show and sound as a retargeted body's do,
             // whether or not a conversation holds the world.
             hear(
@@ -11730,6 +11880,8 @@ fn place<T: Transforms>(
             // KOTOR models face +Y: yaw 0 (+X) is a quarter turn back. One
             // that leans with the floor is turned to it (`ground_lean`).
             let faces = figure.yaw().unwrap_or(at.view[1]);
+            let droid = droid.as_deref();
+            let faces = droid.map_or(faces, |droid| droid.faces(faces));
             body.facing = Some(faces);
             let (stands, leans) = clips
                 .lean
@@ -11754,6 +11906,7 @@ fn place<T: Transforms>(
                     figure,
                     at,
                     (ms, world_held, armed),
+                    (droid, &body.nodes),
                     (odyssey_native, paired, acting),
                     fall,
                     transforms,
@@ -11773,8 +11926,10 @@ fn place<T: Transforms>(
                     (leans * Quat::from_rotation_z(faces.to_radians() - quarter)).inverse();
                 let root = transforms.read(body.root).map_or(stands, |t| t.translation);
                 if let Some(bone) = &body.head {
+                    // A droid with a gun in its hand looks where the gun points.
                     let gaze = look
                         .filter(|_| eye.is_none())
+                        .filter(|_| droid.is_none_or(|droid| !droid.leads() || !armed))
                         .map(|look| look.in_model(to_model, root));
                     figure
                         .head
@@ -11817,6 +11972,57 @@ fn hear(
 }
 
 impl Clips {
+    /// `clips` bound to the `nodes` of `placed`, a body that leans with the
+    /// floor as `lean` says.
+    fn bound(
+        placed: &crate::viewer::Placed,
+        (clips, acted): (&CreatureClips, acting::Bound),
+        nodes: &[Entity],
+        lean: Option<Lean>,
+    ) -> Clips {
+        let nodes: Arc<[Entity]> = Arc::from(nodes);
+        let bind = |clip: &Option<Arc<AnimationIr>>| {
+            clip.as_ref()
+                .and_then(|clip| crate::scene::animator_shared(placed, clip, &nodes))
+        };
+        let CreatureClips {
+            pause,
+            walk,
+            run,
+            die,
+            dead,
+            getup,
+            strides,
+            creature,
+            droid,
+            ..
+        } = clips;
+        Clips {
+            clips: [pause, walk, run, die, dead, getup].map(bind),
+            creature: *creature,
+            shown: None,
+            fading: None,
+            acted,
+            shows: acting::Shows::default(),
+            flinch: acting::Flinch::default(),
+            attack: acting::Attack::default(),
+            throw: acting::Throw::default(),
+            strides: *strides,
+            strided: droid.is_some(),
+            cycles: [0.0; 2],
+            cycled_ms: None,
+            rest: rest_of(&placed.ir),
+            held: held_nodes(&placed.ir, pause.as_deref()),
+            thrown: ragdolls::thrown_nodes(
+                &placed.ir,
+                [die, dead].into_iter().filter_map(Option::as_deref),
+            ),
+            lean,
+            kneel: 0.0,
+            kneel_ms: None,
+        }
+    }
+
     /// Poses the body in the clip it plays at `ms` (`at`, `pose_own`), a
     /// script's animation laid over it as it shows (`acting::Shows`), as a
     /// humanoid's is: a droid's weld, a beast's sleep, and a weaponless
@@ -11830,6 +12036,7 @@ impl Clips {
         figure: &Figure,
         at: &Blended,
         (ms, held, armed): (f64, bool, bool),
+        (droid, nodes): (Option<&droid::Droid>, &[Entity]),
         (odyssey_native, paired, acting): (bool, Option<&PairedClip>, Option<Acting>),
         fall: Option<Fall>,
         transforms: &mut impl Transforms,
@@ -11837,7 +12044,15 @@ impl Clips {
         face: Option<&crate::face::Face>,
         heard: &mut Vec<crate::clip_events::Heard>,
     ) {
-        self.pose_own(figure, at, (ms, held, armed), transforms, heard);
+        // The moves of a droid built like a man (`droid`) take the place of its clips for
+        // walking, kneeling, throwing, shooting and hits.
+        let moves = droid.filter(|droid| droid.leads()).is_some();
+        let mut quiet = Vec::new();
+        let steps = if moves { &mut quiet } else { &mut *heard };
+        self.pose_own(figure, at, (ms, held, armed), transforms, steps);
+        if let Some(droid) = droid {
+            droid.pose(nodes, transforms);
+        }
         let own = self
             .shown
             .and_then(|(clip, at)| Some((self.clip(clip)?, at)));
@@ -11861,7 +12076,11 @@ impl Clips {
             .kneel_ms
             .map_or(0.0, |was| ((ms - was) / KNEEL_MS).max(0.0)) as f32;
         self.kneel_ms = Some(ms);
-        let wanted = if crouched && !moving { 1.0 } else { 0.0 };
+        let wanted = if crouched && !moving && !moves {
+            1.0
+        } else {
+            0.0
+        };
         self.kneel = if !at.alive {
             0.0
         } else if wanted > self.kneel {
@@ -11897,14 +12116,14 @@ impl Clips {
             .then(|| {
                 self.attack
                     .shown(&self.acted, ms, (wield, moving || crouched))
-                    .filter(|_| at.alive)
+                    .filter(|_| at.alive && !(moves && droid::shoots(wield)))
             })
             .flatten();
         let flinch = self
             .flinch
             .shown(&self.acted, ms, wield)
-            .filter(|_| at.alive);
-        let throw = self.throw.shown(&self.acted, ms);
+            .filter(|_| at.alive && !moves);
+        let throw = self.throw.shown(&self.acted, ms).filter(|_| !moves);
         let shows_iter = (!suppress_shows)
             .then(|| self.shows.shown(&self.acted, ms, (wield, None)))
             .into_iter()
@@ -11980,6 +12199,14 @@ impl Clips {
         if fade.is_none() {
             self.fading = None;
         }
+    }
+
+    /// Whether it gets up from its dead clip at `ms`, as `at` has it do.
+    fn gets_up(&self, figure: &Figure, ms: f64) -> bool {
+        let long = self.clips[GETUP].as_ref().map(Animator::length);
+        (figure.rose.zip(long)).is_some_and(|(rose, long)| {
+            (0.0..f64::from(long) * 1000.0).contains(&(ms - rose as f64))
+        })
     }
 
     /// Whether the currently shown locomotion clip defines authored
@@ -12148,7 +12375,7 @@ impl Clips {
         });
         let clip = clip.or(either(PAUSE, PAUSE))?;
         match Self::cycle_of(clip) {
-            Some(cycle) if held => Some((clip, self.cycles[cycle])),
+            Some(cycle) if held || self.strided => Some((clip, self.cycles[cycle])),
             _ => looped(clip, 0.0),
         }
     }

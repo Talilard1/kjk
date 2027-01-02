@@ -82,6 +82,8 @@ pub const RUN: usize = 2;
 pub struct GaitClips {
     pub clips: [Option<Arc<AnimationIr>>; 3],
     pub strides: [f32; 2],
+    /// What a droid built like a man moves by (`viewer::droid_build`).
+    pub droid: Option<Arc<asset_ja::droid::Build>>,
 }
 
 /// The JA body's animation as a gait clip (its index in `NAMES`), if its

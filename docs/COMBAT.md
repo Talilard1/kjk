@@ -1875,6 +1875,33 @@ of the walk and the run. Both fade out as [Aim] brings the gun to the eye,
 so the sights stay still. The probes are `kjk sim probes --only "first
 person weight"` and `kjk sim probes --only "aim pose"`.
 
+**How HK-47 moves (`asset_ja::droid`, `cast::droid`).** In the action modes
+HK-47 moves, aims and shoots with his own KOTOR clips. About 75 clips are only
+for him. Any other droid with the same joints as HK-47 moves in this way too
+(`droid::built_like_a_man`). The view draws this, and it changes no rule of the
+sim. In the Classic mode and in conversations he plays KOTOR's clips alone.
+
+- **Legs.** They face the way he goes, and they play one cycle of his walk or
+  his run for each stride. The clips are `walk` and `run`, and `walkrf` and
+  `runrf` with a long gun. They play backward when he goes back. His footsteps
+  are heard when the clips have them.
+- **Trunk.** It turns at the waist by up to 88° to where he looks.
+- **Guns.** His gun is up at the low ready, as in his clips `g5r1` to `g9r1`.
+  It comes down onto its target in 0.20 seconds when it is ready or aimed, and
+  in 0.09 seconds for a shot. It goes back up in 0.30 seconds. The waist, the
+  chest and the arms turn until the barrel points at the target. Each shot
+  moves the gun as his clip of a shot does, by 60% as far.
+- **Other moves.** He crouches as he lays a mine (`setmine`). He kicks with
+  `g8a2`, throws a grenade with `throwgren`, falls with `g1y1` and gets up with
+  `g1z1`. A hit moves his trunk as `g7d1` does, by 35% as far.
+- **Jumps, rolls and somersaults.** KOTOR has no clip of these. His body moves
+  as every other character's does in them (`cast::droid::AsAll`). In a jump and
+  in a crouched walk this is so only for his hips and his legs.
+- **First person.** Jedi Academy's arms hold his gun before the eyes, and his
+  legs are his own. His gun is up at ease (`fp_hands::HIGH_RIFLE`). His chest,
+  his neck and his upper arms are not drawn while he aims, because they are
+  round the eye (`first_person::ROUND_THE_EYE`).
+
 **Bloom and kick (`sim::combat::bloom`, the rulebook's Weapons: Bloom
 and Kick).** A player's blaster (or a body a seat drives) grows less
 accurate as its trigger stays held: each shot adds its weapon's bloom to

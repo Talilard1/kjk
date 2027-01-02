@@ -130,6 +130,7 @@ impl Assets {
         let gait_clips = gait::GaitClips {
             clips,
             strides: [1.5, 4.0],
+            droid: None,
         };
         let rest = rest_of(&ir);
         let body_rig = Arc::new(

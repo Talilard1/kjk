@@ -678,7 +678,47 @@ const OUTSIDE_PAIR: Poses = Poses {
 /// for a shot, and how long they take back up (seconds, `Carry::on_target`).
 const LEVELS_S: [f32; 3] = [0.20, 0.09, 0.30];
 
+/// How a droid built like a man, such as HK-47, holds each kind of gun at ease in first
+/// person. The first pose is for standing and walking, and the second is for running. Its own
+/// KOTOR clips have the gun up when it is ready (`asset_ja::droid`), and these poses match
+/// them.
+///
+/// - A rifle comes from the lower right corner of the screen. It points ahead and 36° up, and
+///   its muzzle is 0.11 m above the eye. The clips `g7r1` and `walkrf` point it 21° to 29° up.
+///   At a run it is across the chest and points 38° to the left and 17° up, as in `runrf`. Its
+///   muzzle is left of the crosshair then.
+/// - A heavy repeater is a little lower, and points 34° up.
+/// - A pistol is upright at the right side of the view, as in `g5r1`. The other hand is not on
+///   it. Each pistol of a pair is upright on its own side, as in `g6r1`.
+const HIGH_RIFLE: [GunPose; 2] = [
+    GunPose::new([-0.02, 0.26, 0.33], [1.60, 0.23, -0.85]),
+    GunPose::new([0.00, 0.28, 0.29], [1.51, -0.90, -0.29]),
+];
+const HIGH_HEAVY: [GunPose; 2] = [
+    GunPose::new([-0.02, 0.27, 0.37], [1.63, 0.25, -0.76]),
+    GunPose::new([-0.04, 0.31, 0.32], [1.51, -0.86, -0.16]),
+];
+const HIGH_PISTOL: [GunPose; 2] = [
+    GunPose::new([0.56, 0.29, -0.09], [1.06, 0.21, -1.97]),
+    GunPose::new([0.56, 0.29, -0.05], [1.20, 0.17, -1.85]),
+];
+
 impl Hold {
+    /// The poses of a gun of a droid that has it up at ease (`HIGH_RIFLE`).
+    /// In all else they are `was`. Two pistols are not held so.
+    pub(crate) fn held_high(self, was: Poses) -> Poses {
+        let [relaxed, relaxed_run] = match self {
+            Hold::Rifle => HIGH_RIFLE,
+            Hold::Heavy => HIGH_HEAVY,
+            Hold::Pistol | Hold::BothHands => HIGH_PISTOL,
+        };
+        Poses {
+            relaxed,
+            relaxed_run,
+            ..was
+        }
+    }
+
     pub(crate) fn poses(self) -> Poses {
         match self {
             Hold::Rifle => RIFLE,
@@ -2283,6 +2323,29 @@ mod checks {
                     ));
                 }
                 shown.push(down);
+            }
+        }
+        // A droid's high ready. The muzzle is in the upper half of the screen and right of the
+        // middle, and the barrel points at least 30° up. At a run no muzzle is before the
+        // crosshair.
+        for ([eased, run], length) in [(HIGH_RIFLE, 0.75), (HIGH_HEAVY, 0.8), (HIGH_PISTOL, 0.0)] {
+            let [across, down] = on_screen(eased, length);
+            let up = (eased.anchor[2] - eased.aim[2])
+                .atan2(eased.aim[0] - eased.anchor[0])
+                .to_degrees();
+            let aside = on_screen(run, length)[0];
+            if !(0.60..=0.85).contains(&across)
+                || !(0.25..=0.45).contains(&down)
+                || up < 30.0
+                || (0.42..=0.60).contains(&aside)
+            {
+                return Err(format!(
+                    "a droid's muzzle shows {:.0}% across and {:.0}% down, {up:.0}° up, and \
+                     {:.0}% across at a run",
+                    across * 100.0,
+                    down * 100.0,
+                    aside * 100.0
+                ));
             }
         }
         let [across, down] = on_screen(RIFLE.ready, 0.75);

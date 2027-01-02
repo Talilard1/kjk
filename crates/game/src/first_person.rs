@@ -113,7 +113,17 @@ fn gun_lean_down() -> f32 {
 /// it follows 30%, so the sights bob little as the player walks, as in
 /// Metro Exodus. Through a roll, a flip or a cartwheel the eye still rides
 /// the head all the way.
+///
+/// This does not count for a droid built like a man. Its eyes are 0.36 m over the height that
+/// the sim has the eye at, for as long as it stands. An eye that follows only a part of that
+/// would sink into its chest as the gun comes up.
 const SIGHTS_STEADY: f32 = 0.6;
+/// The parts of a droid built like a man that are not drawn in first person while a gun is
+/// raised to the eye, and how far down the eye may look then (degrees). They are its chest, its
+/// neck and its upper arms, which are round the eye. Its forearms, its hands and its gun still
+/// show. Further down, the chest belongs in the view.
+const ROUND_THE_EYE: [&str; 4] = ["torsoupr_g", "neck_g", "rbicep_g", "lbicep_g"];
+const ROUND_THE_EYE_DOWN_DEG: f32 = 35.0;
 /// How much of the drawn head's quick sway the eye leaves out with a blade
 /// in hand (a share, `blade_steady`), from side to side and up and down.
 ///
@@ -180,6 +190,11 @@ const UNSEEN: usize = 13;
 #[derive(Component)]
 pub(crate) struct Unseen;
 
+/// On a part of the own body whose own meshes the eye does not see (`FirstPerson::hide`).
+/// They go on `UNSEEN`, and what hangs under it does not.
+#[derive(Component)]
+pub(crate) struct UnseenSelf;
+
 /// On the head sub-mesh split out of a mixed head+body skinned mesh
 /// (`split_mixed_head_mesh`, e.g. K1 `n_tusken` or TSL `p_mandalorebb`).
 #[derive(Component)]
@@ -230,23 +245,29 @@ type HideableMesh = (
     Option<&'static RenderLayers>,
 );
 
-/// Puts the meshes under each `Unseen` part (and `SplitHeadMesh` meshes under
-/// each `HideSplitHead` node) on `UNSEEN`, a mesh spawned there later too, and
+/// Puts the meshes under each `Unseen` part, the own meshes of each
+/// `UnseenSelf` part and the `SplitHeadMesh` meshes under each
+/// `HideSplitHead` node on `UNSEEN`, a mesh spawned there later too, and
 /// takes back the ones no longer hidden.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn unseen_layers(
     mut commands: Commands,
     parts: Query<Entity, With<Unseen>>,
+    selves: Query<&Children, With<UnseenSelf>>,
     split_parents: Query<Entity, With<HideSplitHead>>,
     children: Query<&Children>,
     meshes: Query<HideableMesh, With<Mesh3d>>,
     marked: Query<(Entity, &UnseenMesh)>,
     mut under: Local<HashSet<Entity>>,
 ) {
-    if parts.is_empty() && split_parents.is_empty() && marked.is_empty() {
+    let none = parts.is_empty() && selves.is_empty() && split_parents.is_empty();
+    if none && marked.is_empty() {
         return;
     }
     under.clear();
-    for part in &parts {
+    // A node's own meshes hang from it directly.
+    let own = (selves.iter().flat_map(|under| under.iter())).filter(|&mesh| meshes.contains(mesh));
+    for part in parts.iter().chain(own) {
         for entity in std::iter::once(part).chain(children.iter_descendants(part)) {
             let Ok((already, _, layers)) = meshes.get(entity) else {
                 continue;
@@ -368,6 +389,8 @@ pub(crate) struct FirstPerson {
     hidden: Vec<Entity>,
     /// Nodes whose split head sub-meshes are hidden (`HideSplitHead`).
     hidden_splits: Vec<Entity>,
+    /// Nodes whose own meshes are hidden (`UnseenSelf`).
+    hidden_selves: Vec<Entity>,
     /// The own body's root whose meshes are cut near the eye, and the
     /// weapon models hung on it that are not (`NearCutRoot`).
     cut: Option<(Entity, Vec<Entity>)>,
@@ -433,6 +456,9 @@ pub(crate) struct Planning {
     /// The eye then leans back as it looks up (`GUN_LEAN_UP_M`), and
     /// further out as it looks down (`GUN_LEAN_DOWN_M`).
     pub gun: bool,
+    /// The body is that of a droid built like a man, such as HK-47
+    /// (`cast::Figure::droid`), whose eyes are higher than a man's (`SIGHTS_STEADY`).
+    pub droid: bool,
 }
 
 /// What the eye looks through this frame, once the body is posed.
@@ -506,13 +532,18 @@ pub(crate) fn hung(
 struct Head {
     hook: Option<usize>,
     own: Option<OwnHead>,
+    /// The parts that are round the eye (`ROUND_THE_EYE`).
+    round: Vec<usize>,
 }
 
 impl Head {
     fn of(body: &ModelIr) -> Option<Head> {
         let hook = body.node_index(hooks::HEAD_HOOK);
         let own = own_head(body);
-        (hook.is_some() || own.is_some()).then_some(Head { hook, own })
+        let round = (ROUND_THE_EYE.iter())
+            .filter_map(|name| body.node_index(name))
+            .collect();
+        (hook.is_some() || own.is_some()).then_some(Head { hook, own, round })
     }
 }
 
@@ -820,7 +851,11 @@ impl FirstPerson {
         drawn: &Drawn,
         commands: &mut Commands,
     ) -> Option<(Vec3, bool)> {
-        let head = self.behead(looking.body, looking.weapons.clone(), drawn, commands)?;
+        let planning = looking.planning;
+        let aims = planning.sighted > 1e-3 && planning.angles[0] < ROUND_THE_EYE_DOWN_DEG;
+        let weapons = looking.weapons.clone();
+        let round = planning.droid && aims;
+        let head = self.behead(looking.body, weapons, round, drawn, commands)?;
         let (shown, planned) = self.seen(looking.planning, head.eyes, looking.under);
         Some((looking.planning.eye_height + shown, planned))
     }
@@ -834,7 +869,7 @@ impl FirstPerson {
         drawn: &Drawn,
         commands: &mut Commands,
     ) {
-        self.sits = self.behead(body, weapons, drawn, commands).is_some();
+        self.sits = (self.behead(body, weapons, false, drawn, commands)).is_some();
     }
 
     /// Whether `sit` keeps a head from the camera.
@@ -843,11 +878,13 @@ impl FirstPerson {
     }
 
     /// Keeps the head of `body` and what of the body is near the eye from the camera, but for
-    /// the models `weapons`. None for a body with no head.
+    /// the models `weapons`. With `round` the parts that are round the eye are not drawn either
+    /// (`ROUND_THE_EYE`). None for a body with no head.
     fn behead(
         &mut self,
         (model, nodes): (usize, &[Entity]),
         weapons: Vec<Entity>,
+        round: bool,
         drawn: &Drawn,
         commands: &mut Commands,
     ) -> Option<Beheaded> {
@@ -887,7 +924,11 @@ impl FirstPerson {
             .into_iter()
             .flat_map(|own| own.split_nodes.iter().filter_map(|&n| node(n)))
             .collect();
-        self.hide(parts, splits, commands);
+        let selves: Vec<Entity> = (head.round.iter())
+            .filter(|_| round)
+            .filter_map(|&n| node(n))
+            .collect();
+        self.hide((parts, selves, splits), commands);
         let root = nodes.first().copied();
         self.cut(root.map(|root| (root, weapons)), commands);
         Some(Beheaded { eyes })
@@ -969,6 +1010,7 @@ impl FirstPerson {
             blade,
             dt,
             sighted,
+            droid,
             ..
         } = planning;
         let (pitch, yaw) = (angles[0].to_radians(), angles[1].to_radians());
@@ -987,7 +1029,8 @@ impl FirstPerson {
         // view. With a gun raised to the eye, the eye follows the less of
         // the head's sway (`SIGHTS_STEADY`).
         let ride = self.tumble;
-        let steady = 1.0 - SIGHTS_STEADY * sighted.clamp(0.0, 1.0) * (1.0 - ride);
+        let sights = if droid { 0.0 } else { SIGHTS_STEADY };
+        let steady = 1.0 - sights * sighted.clamp(0.0, 1.0) * (1.0 - ride);
         let [follow_across, follow_up] = tune
             .follow
             .map(|share| (share + (1.0 - share) * ride) * steady);
@@ -1067,12 +1110,19 @@ impl FirstPerson {
     /// Keeps `parts` (`Unseen`) and `splits` (`HideSplitHead`) from the eye,
     /// showing again what was kept from it and is not among them, without
     /// wiping the planned eye/offset state.
-    fn hide(&mut self, parts: Vec<Entity>, splits: Vec<Entity>, commands: &mut Commands) {
-        if parts == self.hidden && splits == self.hidden_splits {
+    fn hide(
+        &mut self,
+        (parts, selves, splits): (Vec<Entity>, Vec<Entity>, Vec<Entity>),
+        commands: &mut Commands,
+    ) {
+        if parts == self.hidden && selves == self.hidden_selves && splits == self.hidden_splits {
             return;
         }
         for part in self.hidden.drain(..) {
             commands.entity(part).try_remove::<Unseen>();
+        }
+        for part in self.hidden_selves.drain(..) {
+            commands.entity(part).try_remove::<UnseenSelf>();
         }
         for split in self.hidden_splits.drain(..) {
             commands.entity(split).try_remove::<HideSplitHead>();
@@ -1080,10 +1130,14 @@ impl FirstPerson {
         for &part in &parts {
             commands.entity(part).try_insert(Unseen);
         }
+        for &part in &selves {
+            commands.entity(part).try_insert(UnseenSelf);
+        }
         for &split in &splits {
             commands.entity(split).try_insert(HideSplitHead);
         }
         self.hidden = parts;
+        self.hidden_selves = selves;
         self.hidden_splits = splits;
     }
 
@@ -1120,6 +1174,7 @@ impl FirstPerson {
         *self = FirstPerson {
             hidden: std::mem::take(&mut self.hidden),
             hidden_splits: std::mem::take(&mut self.hidden_splits),
+            hidden_selves: std::mem::take(&mut self.hidden_selves),
             cut: self.cut.take(),
             ..FirstPerson::default()
         };
@@ -1131,6 +1186,9 @@ impl FirstPerson {
         self.sits = false;
         for part in self.hidden.drain(..) {
             commands.entity(part).try_remove::<Unseen>();
+        }
+        for part in self.hidden_selves.drain(..) {
+            commands.entity(part).try_remove::<UnseenSelf>();
         }
         for split in self.hidden_splits.drain(..) {
             commands.entity(split).try_remove::<HideSplitHead>();
@@ -1275,6 +1333,7 @@ pub(crate) fn eye_steadies_and_leans() -> Result<String, String> {
                 tumbling: false,
                 sighted: 0.0,
                 gun,
+                droid: false,
             };
             first.plan(&planning);
             let head = Vec3::new(
@@ -1352,6 +1411,7 @@ pub(crate) fn eye_follows_drop() -> Result<String, String> {
                 tumbling: false,
                 sighted: 0.0,
                 gun: false,
+                droid: false,
             };
             first.plan(&planning);
             let under = if frame < 60 { 0.0 } else { drop };
@@ -1403,6 +1463,7 @@ pub(crate) fn eye_keeps_gun_place() -> Result<String, String> {
                 tumbling: false,
                 sighted,
                 gun: false,
+                droid: false,
             };
             let planned = first.plan(&planning).map(|shown| {
                 // As the play view keeps it from a wall, 1 cm short.

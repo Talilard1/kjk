@@ -533,6 +533,7 @@ impl Case {
             tumbling: at.alive && sim::motion::tumbles(&at.state),
             sighted: figure.map_or(0.0, crate::cast::Figure::sighted),
             gun: figure.is_some_and(crate::cast::Figure::gun),
+            droid: figure.is_some_and(crate::cast::Figure::droid),
         });
         self.last_ms = ms;
         let planned = planning

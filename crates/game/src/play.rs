@@ -1864,6 +1864,7 @@ pub(crate) fn dress(
     }
     // What the engine plays on a player (`acting::clips`: a mine's disarm).
     let acted = viewer::scripted_clips(cache, resolver, false, &body)?;
+    let droid = viewer::droid_build(cache, resolver, &body);
     let loose = crate::loose_parts::worn((cache, made), resolver, (&body, Some(head_name)))?;
     let envmap = Some(viewer::WornEnvMap(wear.envmap.resolve(area_envmap)));
     let mut models = vec![Placed {
@@ -1890,6 +1891,7 @@ pub(crate) fn dress(
         gait: crate::gait::GaitClips {
             clips,
             strides: wear.strides,
+            droid,
         },
         acted,
         loose,

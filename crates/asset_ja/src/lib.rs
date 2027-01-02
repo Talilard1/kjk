@@ -25,6 +25,7 @@ use fmt_ja::ghoul2::{Gla, Glm, SURFACE_BOLT, SURFACE_OFF};
 pub mod act;
 pub mod angles;
 mod bolt;
+pub mod droid;
 pub mod events;
 pub mod fx;
 pub mod g2;

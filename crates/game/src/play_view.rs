@@ -4275,6 +4275,7 @@ fn own_planning(
         tumbling: rides_head(&at, ms),
         sighted: figure.map_or(0.0, cast::Figure::sighted),
         gun: figure.is_some_and(cast::Figure::gun),
+        droid: figure.is_some_and(cast::Figure::droid),
     })
 }
 

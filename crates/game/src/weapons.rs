@@ -2529,6 +2529,11 @@ fn back_lay(model: &ModelIr, gun: Option<&GunShape>) -> [Transform; 2] {
     })
 }
 
+/// How far a joint of a body may be turned from upright in its rest pose
+/// (radians) before a weapon's place on it is measured along the body
+/// instead (`stow_nodes`).
+const TURNED_JOINT: f32 = 0.8;
+
 /// Where `body` carries a `stow`ed weapon (right, left): its node and the
 /// weapon's place under it, the left the right's mirrored across the
 /// body's x; hung from the node it lies on (`Stow::lies_on`) where the
@@ -2543,7 +2548,14 @@ pub fn stow_nodes(body: &ModelIr, ja: bool, stow: Stow) -> [Option<(usize, Trans
     let rest = |node: usize| crate::scene::to_mat4(&body.nodes[node].world);
     std::array::from_fn(|side| {
         let node = body.node_index(names[side])?;
-        let place = stow.placed(side);
+        // The places are measured in a man's joints, which stand upright. A joint that a body
+        // has turned round, as HK-47 has its thighs, takes the same place on the body.
+        let (_, turned, _) = rest(node).to_scale_rotation_translation();
+        let place = if turned.angle_between(Quat::IDENTITY) > TURNED_JOINT {
+            Transform::from_rotation(turned.inverse()) * stow.placed(side)
+        } else {
+            stow.placed(side)
+        };
         Some(match lies_on {
             Some(on) => (
                 on,
